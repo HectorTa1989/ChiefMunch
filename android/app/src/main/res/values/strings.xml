@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- App identity -->
+    <string name="app_name">ChiefMunch</string>
+    <string name="app_tagline">AI food tracker by Chef</string>
+
+    <!-- Theme color display names -->
+    <string name="theme_color_chief_orange">Chief Orange</string>
+    <string name="theme_color_red">Red</string>
+    <string name="theme_color_amber">Amber</string>
+    <string name="theme_color_green">Green</string>
+    <string name="theme_color_mint">Mint</string>
+    <string name="theme_color_teal">Teal</string>
+    <string name="theme_color_blue">Blue</string>
+    <string name="theme_color_purple">Purple</string>
+
+    <!-- AI provider display names -->
+    <string name="ai_provider_gemini">Google Gemini</string>
+    <string name="ai_provider_openai">OpenAI</string>
+    <string name="ai_provider_anthropic">Anthropic Claude</string>
+    <string name="ai_provider_xai">xAI Grok</string>
+    <string name="ai_provider_openrouter">OpenRouter</string>
+    <string name="ai_provider_together">Together AI</string>
+    <string name="ai_provider_groq">Groq</string>
+    <string name="ai_provider_huggingface">Hugging Face</string>
+    <string name="ai_provider_fireworks">Fireworks AI</string>
+    <string name="ai_provider_deepinfra">DeepInfra</string>
+    <string name="ai_provider_mistral">Mistral</string>
+    <string name="ai_provider_ollama">Ollama (Local)</string>
+    <string name="ai_provider_custom">Custom (OpenAI-compatible)</string>
+
+    <!-- Notification channel -->
+    <string name="notification_channel_name">ChiefMunch Reminders</string>
+    <string name="notification_channel_desc">Daily streak and meal reminders</string>
+
+    <!-- Paywall -->
+    <string name="paywall_title">ChiefMunch Plus</string>
+    <string name="paywall_subtitle">No API key needed. AI food scans, voice logging, and your personal Chef Coach.</string>
+    <string name="subscribe_button">Subscribe</string>
+    <string name="restore_purchases">Restore Purchases</string>
+</resources>

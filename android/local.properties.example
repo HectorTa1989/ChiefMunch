@@ -1,0 +1,6 @@
+# Copy to local.properties (gitignored). Fill in your keys.
+# Get your RevenueCat Google key from app.revenuecat.com
+revenueCatGoogleKey=rcb_your_key_here
+
+# Android SDK path (auto-populated by Android Studio)
+# sdk.dir=/Users/yourname/Library/Android/sdk

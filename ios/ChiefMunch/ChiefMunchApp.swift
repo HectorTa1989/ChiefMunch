@@ -1,0 +1,101 @@
+// ChiefMunchApp.swift
+// ChiefMunch
+//
+// Created by HectorTa1989 — rebranded from fud-ai (MIT)
+
+import SwiftUI
+import HealthKit
+import WidgetKit
+
+@main
+struct ChiefMunchApp: App {
+    @State private var foodStore          = FoodStore()
+    @State private var weightStore        = WeightStore()
+    @State private var bodyFatStore       = BodyFatStore()
+    @State private var notificationManager = NotificationManager()
+    @State private var healthKitManager   = HealthKitManager()
+    @State private var profileStore       = ProfileStore()
+    @State private var chatStore          = ChatStore()
+    @State private var storeManager       = StoreManager()   // RevenueCat
+
+    @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
+    @AppStorage("appearanceMode")         private var appearanceMode = "system"
+    @AppStorage("notificationsEnabled")   private var notificationsEnabled = false
+    @AppStorage(AppThemeColor.storageKey) private var appThemeColorRaw = AppThemeColor.defaultColor.rawValue
+
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var colorScheme: ColorScheme? {
+        switch appearanceMode {
+        case "light": return .light
+        case "dark":  return .dark
+        default:      return nil
+        }
+    }
+
+    init() {
+        // Dev: --reset-onboarding launch argument (UITest / Simulator)
+        if CommandLine.arguments.contains("--reset-onboarding") {
+            UserDefaults.standard.removeObject(forKey: "hasCompletedOnboarding")
+            UserDefaults.standard.removeObject(forKey: "userProfile")
+        }
+        APIKeyManager.migrateIfNeeded()
+        // RevenueCat is configured inside StoreManager.init() via RevenueCatConfig
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            Group {
+                if hasCompletedOnboarding {
+                    ContentView()
+                        .environment(foodStore)
+                        .environment(weightStore)
+                        .environment(bodyFatStore)
+                        .environment(notificationManager)
+                        .environment(healthKitManager)
+                        .environment(profileStore)
+                        .environment(chatStore)
+                        .environment(storeManager)
+                } else {
+                    OnboardingView(hasCompletedOnboarding: $hasCompletedOnboarding)
+                        .environment(notificationManager)
+                        .environment(foodStore)
+                        .environment(weightStore)
+                        .environment(bodyFatStore)
+                        .environment(healthKitManager)
+                        .environment(profileStore)
+                        .environment(chatStore)
+                        .environment(storeManager)
+                }
+            }
+            .tint(AppThemeColor.color(for: appThemeColorRaw).color)
+            .preferredColorScheme(colorScheme)
+            .onAppear {
+                AppThemeColor.applyAppIconIfNeeded(for: AppThemeColor.color(for: appThemeColorRaw))
+            }
+            .onChange(of: appThemeColorRaw) { _, newValue in
+                AppThemeColor.applyAppIconIfNeeded(for: AppThemeColor.color(for: newValue))
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .userProfileDidChange)) { _ in
+                refreshWidgetSnapshot()
+            }
+        }
+    }
+
+    // MARK: - Widget snapshot
+
+    private func refreshWidgetSnapshot() {
+        Task {
+            let snapshot = await WidgetSnapshotWriter.buildSnapshot(
+                foodStore: foodStore,
+                profileStore: profileStore
+            )
+            WidgetSnapshotWriter.write(snapshot)
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+}
+
+extension Notification.Name {
+    static let userProfileDidChange = Notification.Name("userProfileDidChange")
+}

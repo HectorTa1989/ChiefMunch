@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Base application theme — windowBackground is set to match BgBase (#09090B) -->
+    <style name="Theme.ChiefMunch" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg_base</item>
+        <item name="android:statusBarColor">@color/bg_base</item>
+        <item name="android:navigationBarColor">@color/bg_base</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+
+    <!-- Splash screen theme — shows before Compose is ready -->
+    <style name="Theme.ChiefMunch.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/bg_base</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+        <item name="postSplashScreenTheme">@style/Theme.ChiefMunch</item>
+    </style>
+</resources>

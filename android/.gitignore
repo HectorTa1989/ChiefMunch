@@ -1,0 +1,18 @@
+# Build outputs
+.gradle/
+build/
+app/build/
+local.properties
+
+# Signing secrets — NEVER commit these
+keystore.properties
+*.jks
+*.keystore
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# Kotlin incremental compilation
+.kotlin/

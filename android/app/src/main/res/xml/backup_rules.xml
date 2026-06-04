@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ChiefMunch backup rules.
+  We exclude encrypted prefs (keychain) from cloud backup — keys must be re-entered
+  on a new device. Food/weight/profile data IS backed up (DataStore file).
+-->
+<full-backup-content>
+    <exclude domain="sharedpref" path="chiefmunch_keychain.xml" />
+</full-backup-content>

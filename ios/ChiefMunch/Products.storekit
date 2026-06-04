@@ -1,0 +1,112 @@
+{
+  "identifier" : "chiefmunch_storekit_config",
+  "nonConsumableProducts" : [],
+  "nonRenewingSubscriptionProducts" : [],
+  "products" : [],
+  "settings" : {
+    "_applicationInternalID" : "chiefmunch",
+    "_developerTeamID" : "REPLACEME",
+    "_storefront" : "USA",
+    "_storeKitErrors" : [
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Load Products"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Purchase"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Verification"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "App Store Sync"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Subscription Status"
+      }
+    ]
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "chiefmunch.plus.group",
+      "localizations" : [],
+      "name" : "ChiefMunch Plus",
+      "products" : [
+        {
+          "adHocOffers" : [],
+          "displayPrice" : "3.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "chiefmunch.plus.weekly",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Weekly ChiefMunch Plus subscription",
+              "displayName" : "Weekly",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "chiefmunch.plus.weekly",
+          "recurringSubscriptionPeriod" : "P1W",
+          "referenceName" : "ChiefMunch Plus Weekly",
+          "subscriptionGroupID" : "chiefmunch.plus.group",
+          "type" : "RecurringSubscription"
+        },
+        {
+          "adHocOffers" : [],
+          "displayPrice" : "9.99",
+          "familyShareable" : false,
+          "groupNumber" : 2,
+          "internalID" : "chiefmunch.plus.monthly",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Monthly ChiefMunch Plus subscription",
+              "displayName" : "Monthly",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "chiefmunch.plus.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "ChiefMunch Plus Monthly",
+          "subscriptionGroupID" : "chiefmunch.plus.group",
+          "type" : "RecurringSubscription"
+        },
+        {
+          "adHocOffers" : [],
+          "displayPrice" : "59.99",
+          "familyShareable" : false,
+          "groupNumber" : 3,
+          "internalID" : "chiefmunch.plus.yearly",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Annual ChiefMunch Plus subscription",
+              "displayName" : "Yearly",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "chiefmunch.plus.yearly",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "ChiefMunch Plus Yearly",
+          "subscriptionGroupID" : "chiefmunch.plus.group",
+          "type" : "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 2,
+    "minor" : 0,
+    "patch" : 0
+  }
+}

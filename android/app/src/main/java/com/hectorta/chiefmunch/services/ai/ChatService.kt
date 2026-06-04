@@ -1,0 +1,143 @@
+package com.hectorta.chiefmunch.services.ai
+
+import com.hectorta.chiefmunch.data.KeyStore
+import com.hectorta.chiefmunch.data.PreferencesStore
+import com.hectorta.chiefmunch.models.AIProvider
+import com.hectorta.chiefmunch.models.ChatMessage
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.time.Instant
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+/**
+ * AI coach chat service — routes conversation to the user's selected provider.
+ * Keeps last 20 messages as context to manage token cost.
+ * Ported from fud-ai ChatService (MIT).
+ */
+class ChatService(
+    private val prefs: PreferencesStore,
+    private val keyStore: KeyStore
+) {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    private val SYSTEM_PROMPT = """
+        You are ChiefMunch AI Coach, a friendly and knowledgeable nutrition assistant.
+        Keep responses concise (2-4 sentences unless more detail is asked for).
+        Be supportive, evidence-based, and practical.
+        When you don't know something, say so.
+    """.trimIndent()
+
+    suspend fun chat(history: List<ChatMessage>): ChatMessage {
+        val providerName = prefs.selectedAIProvider.first() ?: AIProvider.GEMINI.name
+        val provider = runCatching {
+            AIProvider.valueOf(providerName.uppercase().replace(" ", "_").replace("-", "_"))
+        }.getOrDefault(AIProvider.GEMINI)
+        val model  = prefs.selectedAIModel.first() ?: provider.models.firstOrNull() ?: "gemini-2.5-flash"
+        val apiKey = keyStore.apiKey(provider)
+        val recent = history.takeLast(20)
+
+        val content = when (provider) {
+            AIProvider.ANTHROPIC -> callAnthropic(model, apiKey ?: error("No Anthropic key"), recent)
+            AIProvider.GEMINI    -> callGemini(model, apiKey, recent)
+            else                 -> callOpenAICompat(provider, model, apiKey, recent)
+        }
+
+        return ChatMessage(
+            id        = UUID.randomUUID(),
+            role      = ChatMessage.Role.ASSISTANT,
+            content   = content,
+            timestamp = Instant.now()
+        )
+    }
+
+    private fun messagesToOpenAI(msgs: List<ChatMessage>) = buildJsonArray {
+        addJsonObject { put("role", "system"); put("content", SYSTEM_PROMPT) }
+        msgs.forEach { m ->
+            addJsonObject {
+                put("role", if (m.isFromUser) "user" else "assistant")
+                put("content", m.content)
+            }
+        }
+    }
+
+    private fun callOpenAICompat(provider: AIProvider, model: String, apiKey: String?, msgs: List<ChatMessage>): String {
+        val body = buildJsonObject {
+            put("model", model)
+            put("messages", messagesToOpenAI(msgs))
+            put("max_tokens", 512)
+            put("temperature", 0.7)
+        }
+        val headers = if (apiKey != null) mapOf("Authorization" to "Bearer $apiKey") else emptyMap()
+        val resp = post("${provider.baseUrl}/chat/completions", body.toString(), headers)
+        return Json.parseToJsonElement(resp).jsonObject["choices"]?.jsonArray
+            ?.firstOrNull()?.jsonObject?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.content
+            ?: "I couldn't generate a response. Please try again."
+    }
+
+    private fun callGemini(model: String, apiKey: String?, msgs: List<ChatMessage>): String {
+        val base = AIProvider.GEMINI.baseUrl
+        val url  = if (apiKey != null) "$base/models/$model:generateContent?key=$apiKey"
+                   else "$base/models/$model:generateContent"
+        val contents = buildJsonArray {
+            msgs.forEach { m ->
+                addJsonObject {
+                    put("role", if (m.isFromUser) "user" else "model")
+                    putJsonArray("parts") { addJsonObject { put("text", m.content) } }
+                }
+            }
+        }
+        val body = buildJsonObject {
+            put("contents", contents)
+            putJsonObject("systemInstruction") {
+                putJsonArray("parts") { addJsonObject { put("text", SYSTEM_PROMPT) } }
+            }
+        }
+        val resp = post(url, body.toString(), emptyMap())
+        return Json.parseToJsonElement(resp).jsonObject["candidates"]?.jsonArray
+            ?.firstOrNull()?.jsonObject?.get("content")?.jsonObject
+            ?.get("parts")?.jsonArray?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.content
+            ?: "I couldn't generate a response. Please try again."
+    }
+
+    private fun callAnthropic(model: String, apiKey: String, msgs: List<ChatMessage>): String {
+        val messages = buildJsonArray {
+            msgs.forEach { m ->
+                addJsonObject {
+                    put("role", if (m.isFromUser) "user" else "assistant")
+                    put("content", m.content)
+                }
+            }
+        }
+        val body = buildJsonObject {
+            put("model", model)
+            put("max_tokens", 512)
+            put("system", SYSTEM_PROMPT)
+            put("messages", messages)
+        }
+        val resp = post("${AIProvider.ANTHROPIC.baseUrl}/messages", body.toString(),
+            mapOf("x-api-key" to apiKey, "anthropic-version" to "2023-06-01"))
+        return Json.parseToJsonElement(resp).jsonObject["content"]?.jsonArray
+            ?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.content
+            ?: "I couldn't generate a response. Please try again."
+    }
+
+    private fun post(url: String, body: String, extraHeaders: Map<String, String>): String {
+        val req = Request.Builder().url(url)
+            .post(body.toRequestBody("application/json".toMediaType()))
+            .header("Content-Type", "application/json")
+            .also { b -> extraHeaders.forEach { (k, v) -> b.header(k, v) } }
+            .build()
+        val resp = client.newCall(req).execute()
+        val text = resp.body?.string() ?: error("Empty response")
+        if (!resp.isSuccessful) error("Chat request failed ${resp.code}: $text")
+        return text
+    }
+}

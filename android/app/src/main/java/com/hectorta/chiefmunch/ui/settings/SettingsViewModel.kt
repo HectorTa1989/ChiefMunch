@@ -1,0 +1,61 @@
+package com.hectorta.chiefmunch.ui.settings
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.hectorta.chiefmunch.AppContainer
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+
+data class SettingsState(
+    val profileName: String = "User",
+    val profileSummary: String = "Set up your profile",
+    val selectedProvider: String = "Google Gemini",
+    val hasApiKey: Boolean = false,
+    val themeColorKey: String = "cyan",
+    val useMetric: Boolean = true,
+    val healthConnectEnabled: Boolean = false,
+    val notificationsEnabled: Boolean = false
+)
+
+class SettingsViewModel(private val container: AppContainer) : ViewModel() {
+
+    private val _state = MutableStateFlow(SettingsState())
+    val state: StateFlow<SettingsState> = _state.asStateFlow()
+
+    init {
+        combine(
+            container.profileRepository.profile,
+            container.prefs.selectedAIProvider,
+            container.prefs.appThemeColor,
+            container.prefs.useMetric,
+            container.prefs.notificationsEnabled
+        ) { profile, provider, colorKey, metric, notifs ->
+            _state.value.copy(
+                profileName   = profile?.displayName ?: "User",
+                profileSummary = profile?.let {
+                    val w = if (metric) "%.1f kg".format(it.weightKg) else "%.1f lb".format(it.weightKg * 2.20462)
+                    "${it.age}y · $w · ${it.activityLevel.displayName}"
+                } ?: "Set up your profile",
+                selectedProvider      = provider ?: "Google Gemini",
+                themeColorKey         = colorKey,
+                useMetric             = metric,
+                notificationsEnabled  = notifs
+            )
+        }
+            .onEach { _state.value = it }
+            .launchIn(viewModelScope)
+
+        viewModelScope.launch {
+            val key = container.keyStore.getKey(
+                container.prefs.selectedAIProvider.first() ?: "Google Gemini"
+            )
+            _state.value = _state.value.copy(hasApiKey = !key.isNullOrBlank())
+        }
+    }
+
+    fun setThemeColor(key: String) { viewModelScope.launch { container.prefs.setAppThemeColor(key) } }
+    fun setUseMetric(v: Boolean)   { viewModelScope.launch { container.prefs.setUseMetric(v) } }
+    fun setHealthConnect(v: Boolean) { viewModelScope.launch { container.prefs.setHealthConnectEnabled(v) } }
+    fun setNotifications(v: Boolean) { viewModelScope.launch { container.prefs.setNotificationsEnabled(v) } }
+    fun promptClearData() { viewModelScope.launch { container.prefs.clearAll() } }
+}

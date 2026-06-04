@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Obsidian dark palette -->
+    <color name="bg_base"      >#FF09090B</color>
+    <color name="bg_surface"   >#FF0C0C0F</color>
+    <color name="bg_surface_2" >#FF141418</color>
+    <color name="bg_surface_3" >#FF1A1A1F</color>
+    <color name="bg_overlay"   >#FF27272A</color>
+
+    <!-- Cyan accent -->
+    <color name="cyan_accent"  >#FF00D4D4</color>
+    <color name="cyan_glow"    >#FF00FFFF</color>
+    <color name="cyan_dim"     >#FF007A7A</color>
+
+    <!-- Text -->
+    <color name="text_primary"  >#FFFAFAFA</color>
+    <color name="text_secondary">#FFA1A1AA</color>
+    <color name="text_muted"    >#FF52525B</color>
+
+    <!-- Semantic -->
+    <color name="color_success" >#FF34D399</color>
+    <color name="color_error"   >#FFEF4444</color>
+    <color name="color_warning" >#FFF59E0B</color>
+</resources>

@@ -1,0 +1,78 @@
+package com.hectorta.chiefmunch.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import com.hectorta.chiefmunch.models.AIProvider
+
+/**
+ * Encrypted per-provider API key storage (AES-256 EncryptedSharedPreferences).
+ * Mirrors iOS Keychain. Ported from fud-ai KeyStore (MIT).
+ *
+ * Recovers from AndroidKeystore alias vs. pref-file mismatch caused by
+ * uninstall/reinstall cycles — without recovery the app crashes before
+ * showing any UI.
+ */
+class KeyStore(context: Context) {
+
+    private val prefs: SharedPreferences = openOrRecover(context)
+
+    // ── Generic access ─────────────────────────────────────────────────
+
+    fun setKey(providerName: String, key: String?) {
+        val k = AI_PREFIX + providerName
+        if (key.isNullOrBlank()) prefs.edit().remove(k).apply()
+        else prefs.edit().putString(k, key).apply()
+    }
+
+    fun getKey(providerName: String): String? =
+        prefs.getString(AI_PREFIX + providerName, null)
+
+    // ── Typed shortcuts ────────────────────────────────────────────────
+
+    fun apiKey(provider: AIProvider): String?            = getKey(provider.name)
+    fun setApiKey(provider: AIProvider, key: String?)    = setKey(provider.name, key)
+
+    fun customBaseUrl(provider: AIProvider): String?     = prefs.getString(BASE_PREFIX + provider.name, null)
+    fun setCustomBaseUrl(provider: AIProvider, url: String?) {
+        val k = BASE_PREFIX + provider.name
+        if (url.isNullOrBlank()) prefs.edit().remove(k).apply()
+        else prefs.edit().putString(k, url).apply()
+    }
+
+    fun clearAll() { prefs.edit().clear().apply() }
+
+    // ── Private helpers ────────────────────────────────────────────────
+
+    private companion object {
+        const val TAG         = "ChiefMunchKeyStore"
+        const val FILE_NAME   = "chiefmunch_keychain"
+        const val AI_PREFIX   = "apikey_"
+        const val BASE_PREFIX = "baseurl_"
+
+        fun openOrRecover(ctx: Context): SharedPreferences = try {
+            build(ctx)
+        } catch (e: Exception) {
+            Log.w(TAG, "EncryptedSharedPreferences open failed; recovering", e)
+            runCatching { ctx.deleteSharedPreferences(FILE_NAME) }
+            runCatching {
+                val ks = java.security.KeyStore.getInstance("AndroidKeyStore").also { it.load(null) }
+                ks.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
+            }
+            build(ctx)
+        }
+
+        fun build(ctx: Context): SharedPreferences {
+            val master = MasterKey.Builder(ctx)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            return EncryptedSharedPreferences.create(
+                ctx, FILE_NAME, master,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }
+    }
+}
