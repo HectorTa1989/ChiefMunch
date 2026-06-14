@@ -1,6 +1,6 @@
 """
 Generate a Conventional Commit message from staged/unstaged changes.
-Usage: python .windsurf/workflows/generate_commit.py
+Usage: python .devin/workflows/generate_commit.py
 """
 import subprocess
 import sys

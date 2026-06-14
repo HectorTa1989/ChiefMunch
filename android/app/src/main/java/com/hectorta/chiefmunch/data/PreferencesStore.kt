@@ -167,6 +167,14 @@ class PreferencesStore(private val context: Context) {
     val healthConnectEnabled: Flow<Boolean>       = ds.data.map { it[Keys.HEALTH_CONNECT_ENABLED] ?: false }
     suspend fun setHealthConnectEnabled(v: Boolean) { ds.edit { it[Keys.HEALTH_CONNECT_ENABLED] = v } }
 
+    // ── Feature 3: No-Guilt Weekly Rolling Goals ──────────────────────────
+    val weeklyRollingEnabled: Flow<Boolean>       = ds.data.map { it[Keys.WEEKLY_ROLLING_ENABLED] ?: false }
+    suspend fun setWeeklyRollingEnabled(v: Boolean) { ds.edit { it[Keys.WEEKLY_ROLLING_ENABLED] = v } }
+
+    // ── Feature 4: Zero-UI Email Ingestion ────────────────────────────────
+    val emailSyncToken: Flow<String?>             = ds.data.map { it[Keys.EMAIL_SYNC_TOKEN] }
+    suspend fun setEmailSyncToken(v: String)       { ds.edit { it[Keys.EMAIL_SYNC_TOKEN] = v } }
+
     // ── Wipe ─────────────────────────────────────────────────────────────────
     suspend fun clearAll() { ds.edit { it.clear() } }
 
@@ -184,6 +192,7 @@ class PreferencesStore(private val context: Context) {
         val WEIGHT_REMINDER_ENABLED       = booleanPreferencesKey("weightReminderEnabled")
         val BODY_FAT_REMINDER_ENABLED     = booleanPreferencesKey("bodyFatReminderEnabled")
         val HEALTH_CONNECT_ENABLED        = booleanPreferencesKey("healthConnectEnabled")
+        val WEEKLY_ROLLING_ENABLED        = booleanPreferencesKey("weeklyRollingGoalEnabled")
         val USE_METRIC                    = booleanPreferencesKey("useMetric")
         val PREFER_GRAMS_BY_DEFAULT       = booleanPreferencesKey("foodMeasurementPreferGramsByDefault")
         val APPEARANCE_MODE               = stringPreferencesKey("appearanceMode")
@@ -202,5 +211,6 @@ class PreferencesStore(private val context: Context) {
         val BODY_FAT_ENTRIES              = stringPreferencesKey("bodyFatEntries")
         val CHAT_HISTORY                  = stringPreferencesKey("coachChatHistory")
         val WIDGET_SNAPSHOT               = stringPreferencesKey("widget_snapshot_v1")
+        val EMAIL_SYNC_TOKEN              = stringPreferencesKey("emailSyncToken")
     }
 }

@@ -1,11 +1,12 @@
 package com.hectorta.chiefmunch.ui.voice
 
 import android.content.Context
-import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.hectorta.chiefmunch.AppContainer
 import com.hectorta.chiefmunch.models.FoodEntry
+import com.hectorta.chiefmunch.models.FoodSource
+import com.hectorta.chiefmunch.models.MealType
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,12 +14,18 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+// ── Voice entry modes
+enum class VoiceMode { SINGLE_FOOD, BATCH_RECIPE }
+
 data class VoiceEntryUiState(
     val transcript: String = "",
     val isListening: Boolean = false,
     val isAnalyzing: Boolean = false,
     val result: FoodEntry? = null,
-    val error: String? = null
+    val error: String? = null,
+    // Feature 6 — Recipe Splitter
+    val mode: VoiceMode = VoiceMode.SINGLE_FOOD,
+    val portions: Int = 2
 )
 
 class VoiceEntryViewModel(private val container: AppContainer) : ViewModel() {
@@ -30,6 +37,14 @@ class VoiceEntryViewModel(private val container: AppContainer) : ViewModel() {
     val toastEvent = _toastEvent.asSharedFlow()
 
     private var lastTranscript = ""
+
+    fun setMode(mode: VoiceMode) {
+        _uiState.update { it.copy(mode = mode, result = null, error = null, transcript = "") }
+    }
+
+    fun setPortions(portions: Int) {
+        _uiState.update { it.copy(portions = portions.coerceIn(1, 50)) }
+    }
 
     fun startListening(context: Context) {
         if (!container.speechService.isAvailable(context)) {
@@ -58,19 +73,23 @@ class VoiceEntryViewModel(private val container: AppContainer) : ViewModel() {
         _uiState.update { it.copy(isAnalyzing = true, error = null) }
         viewModelScope.launch {
             try {
-                val analysis = container.foodAnalysis.analyzeText(text)
+                val analysis = when (_uiState.value.mode) {
+                    VoiceMode.SINGLE_FOOD  -> container.foodAnalysis.analyzeText(text)
+                    VoiceMode.BATCH_RECIPE -> container.foodAnalysis.analyzeRecipe(text, _uiState.value.portions)
+                }
                 val entry = FoodEntry(
-                    name = analysis.name,
-                    calories = analysis.calories,
-                    protein = analysis.protein,
-                    carbs = analysis.carbs,
-                    fat = analysis.fat,
-                    sugar = analysis.sugar,
-                    fiber = analysis.fiber,
-                    sodium = analysis.sodium,
+                    name             = analysis.name,
+                    calories         = analysis.calories,
+                    protein          = analysis.protein,
+                    carbs            = analysis.carbs,
+                    fat              = analysis.fat,
+                    emoji            = analysis.emoji,
+                    sugar            = analysis.sugar,
+                    fiber            = analysis.fiber,
+                    sodium           = analysis.sodium,
                     servingSizeGrams = analysis.servingSizeGrams,
-                    source = com.hectorta.chiefmunch.models.FoodSource.TEXT_INPUT,
-                    mealType = com.hectorta.chiefmunch.models.MealType.currentMeal
+                    source           = FoodSource.TEXT_INPUT,
+                    mealType         = MealType.currentMeal
                 )
                 _uiState.update { it.copy(isAnalyzing = false, result = entry) }
             } catch (e: Exception) {

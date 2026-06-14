@@ -49,7 +49,8 @@ enum class FoodSource {
     @SerialName("nutritionLabel")   NUTRITION_LABEL,
     @SerialName("barcode")          BARCODE,
     @SerialName("textInput")        TEXT_INPUT,
-    @SerialName("manual")           MANUAL
+    @SerialName("manual")           MANUAL,
+    @SerialName("emailIngest")      EMAIL_INGEST
 }
 
 // ─────────────────────────────────────────────────────────────

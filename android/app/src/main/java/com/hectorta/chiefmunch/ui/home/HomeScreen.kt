@@ -81,14 +81,30 @@ fun HomeScreen(container: AppContainer, nav: NavController) {
                 )
             }
 
-            item { Spacer(Modifier.height(16.dp)) }
+            item { Spacer(Modifier.height(8.dp)) }
+
+            // ── Feature 5: Health insight banner
+            val insight = uiState.healthInsight
+            if (insight != null && !uiState.healthInsightDismissed) {
+                item {
+                    HealthInsightBanner(
+                        insight = insight,
+                        onDismiss = vm::dismissHealthInsight,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+            } else {
+                item { Spacer(Modifier.height(8.dp)) }
+            }
 
             // ── Calorie card
             item {
                 CalorieCard(
                     consumed = uiState.totalCalories,
-                    goal = uiState.calorieGoal,
+                    goal = uiState.displayCalorieGoal,
                     remaining = uiState.remainingCalories,
+                    weeklyRolling = uiState.weeklyRolling,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
             }
@@ -235,7 +251,7 @@ private fun WeekStripRow(
 }
 
 // ─────────────────────────────────────────────────────────────
-// Calorie Card
+// Calorie Card  (Feature 3: weekly rolling support)
 // ─────────────────────────────────────────────────────────────
 
 @Composable
@@ -243,9 +259,12 @@ fun CalorieCard(
     consumed: Int,
     goal: Int,
     remaining: Int,
+    weeklyRolling: WeeklyRollingState = WeeklyRollingState(),
     modifier: Modifier = Modifier
 ) {
     val progress = if (goal > 0) (consumed.toFloat() / goal).coerceIn(0f, 1f) else 0f
+    val isRebalanced = weeklyRolling.enabled && weeklyRolling.adjustedDailyGoal > 0
+        && weeklyRolling.adjustedDailyGoal != (weeklyRolling.weekBudget / 7)
 
     Box(
         modifier = modifier
@@ -261,12 +280,28 @@ fun CalorieCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    "Calories",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Calories",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    // Feature 3: Rebalanced badge
+                    if (isRebalanced) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = ColorWarning.copy(alpha = 0.15f)
+                        ) {
+                            Text(
+                                "Rebalanced ✔️",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ColorWarning,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
                 Icon(
                     Icons.Default.ChevronRight,
                     contentDescription = null,
@@ -308,17 +343,26 @@ fun CalorieCard(
                 )
             }
             Spacer(Modifier.height(8.dp))
-            Row {
+
+            // Feature 3: empathetic message instead of red "over budget"
+            if (weeklyRolling.enabled && weeklyRolling.rebalancedMessage.isNotEmpty()) {
                 Text(
-                    "%,d kcal".format(remaining),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                    color = TextPrimary
+                    weeklyRolling.rebalancedMessage,
+                    style = MaterialTheme.typography.bodySmall.copy(color = if (weeklyRolling.isOver) ColorWarning else ColorSuccess)
                 )
-                Text(
-                    " Remaining",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary
-                )
+            } else {
+                Row {
+                    Text(
+                        "%,d kcal".format(remaining),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                        color = TextPrimary
+                    )
+                    Text(
+                        " Remaining",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+                }
             }
         }
     }
@@ -601,5 +645,51 @@ private fun LogOption(icon: androidx.compose.ui.graphics.vector.ImageVector, lab
             style = MaterialTheme.typography.bodyLarge,
             color = TextPrimary
         )
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Feature 5: Health Insight Banner
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+fun HealthInsightBanner(
+    insight: HealthInsight,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(BgSurface)
+            .border(1.dp, CyanAccent.copy(alpha = 0.3f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(insight.emoji, style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                insight.message,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = FontWeight.SemiBold, color = TextPrimary
+                )
+            )
+            Text(
+                insight.suggestion,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
+            Icon(
+                Icons.Default.Close,
+                contentDescription = "Dismiss",
+                tint = TextMuted,
+                modifier = Modifier.size(16.dp)
+            )
+        }
     }
 }

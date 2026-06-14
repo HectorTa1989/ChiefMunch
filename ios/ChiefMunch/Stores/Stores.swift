@@ -123,7 +123,8 @@ class ChatStore {
         _ text: String,
         foodStore: FoodStore,
         profileStore: ProfileStore,
-        storeManager: StoreManager
+        storeManager: StoreManager,
+        healthKit: HealthKitManager
     ) async {
         let userMsg = ChatMessage(role: .user, content: text)
         messages.append(userMsg)
@@ -135,11 +136,31 @@ class ChatStore {
         let prot  = today.reduce(0.0) { $0 + $1.protein }
         let profile = profileStore.profile
 
+        // Fetch health context
+        let sleepHours = await healthKit.readSleepDurationHours()
+        let steps      = await healthKit.readStepsToday()
+        let activeCals = await healthKit.readActiveCaloriesToday()
+
+        var healthContext = ""
+        if sleepHours != nil || steps != nil || activeCals != nil {
+            healthContext += "\n\n[HealthKit Context for Today]"
+            if let sleep = sleepHours {
+                healthContext += String(format: "\n- Sleep duration: %.1f hours", sleep)
+            }
+            if let st = steps {
+                healthContext += String(format: "\n- Steps: %.0f", st)
+            }
+            if let ac = activeCals {
+                healthContext += String(format: "\n- Active Calories Burned: %.0f kcal", ac)
+            }
+            healthContext += "\nIf the user asks about energy, diet, or fatigue, mention/use these metrics empathetically (e.g. recommend magnesium/sleep prep foods if sleep is low, or refueling options if steps/calories are high)."
+        }
+
         let sysPrompt = """
         You are ChiefMunch AI Coach, a friendly personal nutrition assistant.
         Today's intake: \(cals) kcal · \(Int(prot))g protein.
         User goal: \(profile?.goal.displayName ?? "maintain weight").
-        Calorie goal: \(profile?.effectiveCalories ?? 2000) kcal.
+        Calorie goal: \(profile?.effectiveCalories ?? 2000) kcal.\(healthContext)
         Be concise, supportive, and evidence-based.
         """
 

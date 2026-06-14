@@ -25,6 +25,7 @@ struct SettingsView: View {
     @AppStorage(AppThemeColor.storageKey) private var themeColorRaw = AppThemeColor.defaultColor.rawValue
     @AppStorage("useMetric")              private var useMetric = true
     @AppStorage("appearanceMode")         private var appearanceMode = "system"
+    @AppStorage("weeklyRollingEnabled")   private var weeklyRollingEnabled = false
 
     @State private var showProviderPicker  = false
     @State private var showAPIKeyEntry     = false
@@ -39,8 +40,9 @@ struct SettingsView: View {
     private var hasKey: Bool           { AIProviderSettings.currentAPIKey != nil }
 
     var body: some View {
-        ZStack { bgBase.ignoresSafeArea()
-            ScrollView {
+        NavigationStack {
+            ZStack { bgBase.ignoresSafeArea()
+                ScrollView {
                 VStack(spacing: 0) {
                     Text("Settings")
                         .font(.system(size: 28, weight: .black)).foregroundColor(textPrimary)
@@ -76,6 +78,27 @@ struct SettingsView: View {
                                    value: hasKey ? "Configured ✓" : "Not set",
                                    iconColor: hasKey ? cyan : colorError,
                                    action: { apiKeyEntry = AIProviderSettings.currentAPIKey ?? ""; showAPIKeyEntry = true })
+                    }
+
+                    // ── Email Logging
+                    SettingSection("Email Ingestion") {
+                        NavigationLink {
+                            EmailLoggingScreen()
+                                .environment(foodStore)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "envelope.fill").foregroundColor(cyan).frame(width: 20)
+                                Text("Email Logging").font(.system(size: 15, weight: .medium)).foregroundColor(textPrimary)
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.system(size: 12)).foregroundColor(Color(hex: 0x52525B))
+                            }
+                            .padding(.horizontal, 16).padding(.vertical, 13)
+                            .background(bgSurface)
+                            .cornerRadius(12)
+                            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(bgOverlay))
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 16).padding(.bottom, 4)
                     }
 
                     // ── Appearance
@@ -120,6 +143,11 @@ struct SettingsView: View {
                         ToggleRow(icon: "ruler", label: "Use Metric (kg, cm)", isOn: $useMetric)
                     }
 
+                    // ── Goals
+                    SettingSection("Goals") {
+                        ToggleRow(icon: "calendar.badge.clock", label: "Weekly Rolling Goals", isOn: $weeklyRollingEnabled)
+                    }
+
                     // ── Health
                     SettingSection("Health") {
                         SettingRow(icon: "heart.fill", label: "HealthKit",
@@ -145,18 +173,19 @@ struct SettingsView: View {
                     Spacer().frame(height: 100)
                 }
             }
-        }
-        .sheet(isPresented: $showProviderPicker) { ProviderPickerSheet() }
-        .sheet(isPresented: $showAPIKeyEntry) { APIKeySheet(provider: provider, key: $apiKeyEntry) }
-        .sheet(isPresented: $showPaywall) { PaywallView() }
-        .confirmationDialog("Clear all data?", isPresented: $showClearConfirm, titleVisibility: .visible) {
-            Button("Delete Everything", role: .destructive) {
-                foodStore.clearAll()
+            .sheet(isPresented: $showProviderPicker) { ProviderPickerSheet() }
+            .sheet(isPresented: $showAPIKeyEntry) { APIKeySheet(provider: provider, key: $apiKeyEntry) }
+            .sheet(isPresented: $showPaywall) { PaywallView() }
+            .confirmationDialog("Clear all data?", isPresented: $showClearConfirm, titleVisibility: .visible) {
+                Button("Delete Everything", role: .destructive) {
+                    foodStore.clearAll()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This will erase your food log, weight history, and chat history. This cannot be undone.")
             }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This will erase your food log, weight history, and chat history. This cannot be undone.")
         }
+    }
     }
 }
 

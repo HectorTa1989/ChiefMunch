@@ -81,6 +81,60 @@ class FoodStore {
         }
     }
 
+    func syncEmailIngestedEntries(token: String) async -> Int {
+        guard !token.isEmpty else { return 0 }
+        guard let url = URL(string: "https://chiefmunch-email-worker.hectorta.workers.dev/fetch?token=\(token)") else {
+            return 0
+        }
+        
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                return 0
+            }
+            
+            struct WorkerFoodEntry: Codable {
+                let name: String?
+                let calories: Int?
+                let protein: Double?
+                let carbs: Double?
+                let fat: Double?
+                let emoji: String?
+                let sugar: Double?
+                let fiber: Double?
+                let sodium: Double?
+                let servingSizeGrams: Double?
+            }
+            
+            let decoder = JSONDecoder()
+            let rawEntries = try decoder.decode([WorkerFoodEntry].self, from: data)
+            
+            var newCount = 0
+            for raw in rawEntries {
+                let entry = FoodEntry(
+                    name: raw.name ?? "Email Logged Food",
+                    calories: raw.calories ?? 0,
+                    protein: raw.protein ?? 0.0,
+                    carbs: raw.carbs ?? 0.0,
+                    fat: raw.fat ?? 0.0,
+                    emoji: raw.emoji ?? "📧",
+                    source: .emailIngest,
+                    mealType: .currentMeal,
+                    sugar: raw.sugar,
+                    fiber: raw.fiber,
+                    sodium: raw.sodium,
+                    servingSizeGrams: raw.servingSizeGrams
+                )
+                self.add(entry)
+                newCount += 1
+            }
+            return newCount
+        } catch {
+            print("Email sync failed: \(error.localizedDescription)")
+            return 0
+        }
+    }
+
     func clearAll() {
         entries = []
         favoriteKeys = []

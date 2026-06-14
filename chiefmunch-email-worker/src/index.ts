@@ -1,0 +1,189 @@
+export interface Env {
+  CHIEF_MUNCH_KV: KVNamespace;
+  GEMINI_API_KEY: string;
+}
+
+interface ForwardableEmailMessage {
+  readonly from: string;
+  readonly to: string;
+  readonly headers: Headers;
+  readonly raw: ReadableStream<Uint8Array>;
+  readonly rawSize: number;
+  forward(to: string, headers?: Headers): Promise<void>;
+  setReject(reason: string): void;
+}
+
+export default {
+  // ── 1. Email Handler (Processes forwarded receipts) ─────────────────
+  async email(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext): Promise<void> {
+    const recipient = message.to;
+    
+    // Extract token from target email address: log+<syncToken>@chiefmunch.com (or similar)
+    const match = recipient.match(/log\+([a-zA-Z0-9\-]+)@/);
+    if (!match) {
+      console.error(`Invalid recipient format: ${recipient}`);
+      return;
+    }
+    const token = match[1];
+
+    try {
+      // Read raw email body stream
+      const rawBytes = await new Response(message.raw).arrayBuffer();
+      const decoder = new TextDecoder("utf-8");
+      let rawText = decoder.decode(rawBytes);
+
+      // Truncate to first 40KB if too large, to stay safe with API limits
+      if (rawText.length > 40000) {
+        rawText = rawText.substring(0, 40000) + "\n... [TRUNCATED]";
+      }
+
+      // Gemini prompt to parse receipt
+      const systemInstruction = "You are a professional receipt-parsing assistant. Extract all food items, meals, or restaurant orders purchased.";
+      const promptText = `
+Analyze the following email receipt content.
+For each food item or meal, extract:
+- Name (clear and concise name of the food)
+- Calories (best estimate for the portion size)
+- Protein (in grams)
+- Carbs (in grams)
+- Fat (in grams)
+- Emoji (most appropriate food emoji)
+- Sugar (in grams, estimate if not detailed)
+- Fiber (in grams, estimate if not detailed)
+- Sodium (in mg, estimate if not detailed)
+- Serving size (estimate portion weight in grams)
+
+Return a JSON array of items conforming to the following schema:
+[
+  {
+    "name": "Spicy Chicken Bowl",
+    "calories": 620,
+    "protein": 38.0,
+    "carbs": 65.0,
+    "fat": 18.0,
+    "emoji": "🥣",
+    "sugar": 6.0,
+    "fiber": 8.0,
+    "sodium": 1120.0,
+    "servingSizeGrams": 420.0
+  }
+]
+
+Do NOT include any markdown formatting, explanations, or backticks. Return ONLY the valid JSON array.
+If no food items are found in the receipt, return an empty array [].
+
+Raw Receipt Content:
+${rawText}
+      `;
+
+      // Call Gemini API
+      const apiKey = env.GEMINI_API_KEY;
+      if (!apiKey) {
+        console.error("Missing GEMINI_API_KEY secret in environment.");
+        return;
+      }
+
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: promptText }] }],
+            systemInstruction: { parts: [{ text: systemInstruction }] },
+            generationConfig: {
+              responseMimeType: "application/json"
+            }
+          })
+        }
+      );
+
+      if (!response.ok) {
+        const errText = await response.text();
+        console.error(`Gemini API failed (${response.status}): ${errText}`);
+        return;
+      }
+
+      const responseData: any = await response.json();
+      const rawJson = responseData.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawJson) {
+        console.error("No text returned in Gemini response.");
+        return;
+      }
+
+      // Validate and save to KV
+      let parsedItems = JSON.parse(rawJson.trim());
+      if (!Array.isArray(parsedItems)) {
+        parsedItems = [parsedItems];
+      }
+
+      if (parsedItems.length > 0) {
+        const kvKey = `pending_${token}`;
+        
+        // Fetch existing pending items
+        const existingStr = await env.CHIEF_MUNCH_KV.get(kvKey);
+        let itemsList = [];
+        if (existingStr) {
+          try {
+            itemsList = JSON.parse(existingStr);
+          } catch (e) {}
+        }
+
+        // Add timestamps to newly ingested items
+        const nowMs = Date.now();
+        const mappedItems = parsedItems.map((item: any) => ({
+          ...item,
+          timestampMs: nowMs
+        }));
+
+        itemsList.push(...mappedItems);
+
+        // Store back in KV (expiration set to 7 days)
+        await env.CHIEF_MUNCH_KV.put(kvKey, JSON.stringify(itemsList), { expirationTtl: 86400 * 7 });
+        console.log(`Successfully ingested ${mappedItems.length} items for token: ${token}`);
+      }
+    } catch (e: any) {
+      console.error(`Error processing email: ${e.message}`);
+    }
+  },
+
+  // ── 2. HTTP Handler (Serves fetch requests from mobile app) ──────────
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(request.url);
+    
+    const corsHeaders = {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type",
+    };
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, { headers: corsHeaders });
+    }
+
+    if (url.pathname === "/fetch") {
+      const token = url.searchParams.get("token");
+      if (!token) {
+        return new Response("Missing token parameter", { status: 400, headers: corsHeaders });
+      }
+
+      const kvKey = `pending_${token}`;
+      const itemsStr = await env.CHIEF_MUNCH_KV.get(kvKey);
+      
+      if (!itemsStr) {
+        return new Response(JSON.stringify([]), {
+          headers: { ...corsHeaders, "Content-Type": "application/json" }
+        });
+      }
+
+      // Clear the queue after successful retrieval
+      await env.CHIEF_MUNCH_KV.delete(kvKey);
+
+      return new Response(itemsStr, {
+        headers: { ...corsHeaders, "Content-Type": "application/json" }
+      });
+    }
+
+    return new Response("Not Found", { status: 404, headers: corsHeaders });
+  }
+};

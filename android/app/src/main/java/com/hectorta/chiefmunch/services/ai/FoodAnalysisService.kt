@@ -88,12 +88,66 @@ class FoodAnalysisService(
             Estimate for a typical single serving. All macros in grams.
             """.trimIndent()
         }
+
+        // Feature 6: Recipe / Batch Cooking Splitter
+        private val RECIPE_SPLIT_PROMPT = { ingredients: String, portions: Int ->
+            """
+            The user batch-cooked a recipe and wants to know the macros for ONE portion.
+            Ingredients for the ENTIRE batch: "$ingredients"
+            Number of portions (servings) this batch makes: $portions
+
+            Calculate the TOTAL macros for the whole batch first, then divide by $portions to get per-serving macros.
+            Return ONLY a JSON object for ONE portion (no markdown, no explanation):
+            {
+              "name": "Recipe name (e.g. Homemade Chili)",
+              "calories": 420,
+              "protein": 35.0,
+              "carbs": 42.0,
+              "fat": 12.0,
+              "emoji": "🍲",
+              "sugar": 6.0,
+              "fiber": 8.0,
+              "sodium": 820.0,
+              "serving_size_grams": 320.0
+            }
+            All values are for 1/$portions of the entire batch.
+            """.trimIndent()
+        }
+
+        // Feature 2: Location-Context Restaurant Refinement
+        private val RESTAURANT_CONTEXT_PROMPT = { restaurantName: String ->
+            """
+            This food photo was taken at or ordered from: $restaurantName
+            Using your knowledge of $restaurantName's menu, refine the nutritional estimate.
+            Cross-reference visible food with likely menu items at $restaurantName.
+            Return ONLY a refined JSON object (no markdown, no explanation):
+            {
+              "name": "Specific menu item name at $restaurantName",
+              "calories": 680,
+              "protein": 38.0,
+              "carbs": 72.0,
+              "fat": 22.0,
+              "emoji": "🌯",
+              "sugar": 8.0,
+              "fiber": 5.0,
+              "sodium": 1240.0,
+              "serving_size_grams": 450.0
+            }
+            Prefer official nutritional data for $restaurantName when known.
+            """.trimIndent()
+        }
     }
 
     // ── Public API ─────────────────────────────────────────────────────
 
-    suspend fun analyzeImage(imageBytes: ByteArray): FoodAnalysis {
-        val raw = callProvider(FOOD_ANALYSIS_PROMPT, imageBytes)
+    suspend fun analyzeImage(imageBytes: ByteArray, widthCm: Double? = null, heightCm: Double? = null): FoodAnalysis {
+        val prompt = if (widthCm != null && heightCm != null) {
+            FOOD_ANALYSIS_PROMPT + "\n\nBased on reference object calibration, the main food item has approximate physical dimensions of: %.1f cm (width/longest side) x %.1f cm (height/shortest side). Use these dimensions to calibrate the volume, portion weight (in grams), and macro count of the food shown."
+                .format(widthCm, heightCm)
+        } else {
+            FOOD_ANALYSIS_PROMPT
+        }
+        val raw = callProvider(prompt, imageBytes)
         return parseAnalysis(raw)
     }
 
@@ -102,12 +156,26 @@ class FoodAnalysisService(
         return parseAnalysis(raw)
     }
 
+    /** Feature 6: Batch recipe splitter — returns macros per 1/[portions] of the batch. */
+    suspend fun analyzeRecipe(ingredients: String, portions: Int): FoodAnalysis {
+        val raw = callProvider(RECIPE_SPLIT_PROMPT(ingredients, portions.coerceAtLeast(1)), null)
+        return parseAnalysis(raw)
+    }
+
+    /** Feature 2: Re-analyse a food image with restaurant context for higher accuracy. */
+    suspend fun analyzeImageWithContext(imageBytes: ByteArray, restaurantName: String): FoodAnalysis {
+        val combinedPrompt = FOOD_ANALYSIS_PROMPT + "\n\n" + RESTAURANT_CONTEXT_PROMPT(restaurantName)
+        val raw = callProvider(combinedPrompt, imageBytes)
+        return parseAnalysis(raw)
+    }
+
     // ── Provider routing ───────────────────────────────────────────────
 
     private suspend fun callProvider(prompt: String, imageBytes: ByteArray?): String {
         val providerName = prefs.selectedAIProvider.first() ?: AIProvider.GEMINI.name
-        val provider     = AIProvider.valueOf(providerName.uppercase().replace(" ", "_").replace("-", "_"))
-            .let { runCatching { it }.getOrDefault(AIProvider.GEMINI) }
+        val provider = runCatching {
+            AIProvider.valueOf(providerName.uppercase().replace(" ", "_").replace("-", "_"))
+        }.getOrDefault(AIProvider.GEMINI)
         val model        = prefs.selectedAIModel.first() ?: provider.models.firstOrNull() ?: "gemini-2.5-flash"
         val apiKey       = keyStore.apiKey(provider)
 
@@ -247,6 +315,9 @@ class FoodAnalysisService(
             .replace(Regex("```json\\s*"), "")
             .replace(Regex("```\\s*"), "")
             .trim()
+            // Strip trailing commas before } or ] — Gemini sometimes emits them
+            // and kotlinx.serialization 1.7.x doesn't support allowTrailingCommas
+            .replace(Regex(",\\s*([}\\]])"), "$1")
         val obj = Json { ignoreUnknownKeys = true }.parseToJsonElement(clean).jsonObject
         return FoodAnalysis(
             name             = obj["name"]?.jsonPrimitive?.content ?: "Unknown Food",

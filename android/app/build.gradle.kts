@@ -120,6 +120,8 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
     implementation(libs.mlkit.barcode.scanning)
+    implementation(libs.mlkit.obj.detection)
+    implementation("com.google.android.gms:play-services-location:21.2.0")
 
     // Networking + serialization
     implementation(libs.okhttp)

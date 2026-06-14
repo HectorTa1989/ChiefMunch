@@ -8,7 +8,9 @@ import com.hectorta.chiefmunch.data.PreferencesStore
 import com.hectorta.chiefmunch.data.ProfileRepository
 import com.hectorta.chiefmunch.data.WeightRepository
 import com.hectorta.chiefmunch.services.FoodImageStore
+import com.hectorta.chiefmunch.services.LocationContextService
 import com.hectorta.chiefmunch.services.NotificationService
+import com.hectorta.chiefmunch.services.PortionSizingService
 import com.hectorta.chiefmunch.services.TestDataSeeder
 import com.hectorta.chiefmunch.services.WidgetSnapshotWriter
 import com.hectorta.chiefmunch.services.ai.ChatService
@@ -28,6 +30,8 @@ class AppContainer(app: android.app.Application) {
     val imageStore = FoodImageStore(app)
     val notifications = NotificationService(app)
     val health     = HealthConnectManager(app)
+    val locationContext = LocationContextService(app)
+    val portionSizing = PortionSizingService()
 
     val profileRepository  = ProfileRepository(prefs)
     val foodRepository     = FoodRepository(prefs, health)
@@ -36,7 +40,7 @@ class AppContainer(app: android.app.Application) {
     val chatRepository     = ChatRepository(prefs)
 
     val foodAnalysis  = FoodAnalysisService(prefs, keyStore)
-    val chatService   = ChatService(prefs, keyStore)
+    val chatService   = ChatService(prefs, keyStore, health)
     val speechService = SpeechService(prefs, keyStore)
 
     val widgetSnapshotWriter = WidgetSnapshotWriter(app, prefs, foodRepository, profileRepository)

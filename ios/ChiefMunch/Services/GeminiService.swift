@@ -24,6 +24,8 @@ struct FoodAnalysis: Codable, Identifiable {
 
     // Not serialised — set after capture
     var capturedImage: UIImage? = nil
+    var widthCm: Double? = nil
+    var heightCm: Double? = nil
 
     private enum CodingKeys: String, CodingKey {
         case name, calories, protein, carbs, fat, emoji, sugar, fiber, sodium
@@ -60,8 +62,11 @@ struct GeminiService {
 
     // ── Food analysis ─────────────────────────────────────────
 
-    static func analyzeFood(image: UIImage) async throws -> FoodAnalysis {
-        let prompt = foodAnalysisPrompt
+    static func analyzeFood(image: UIImage, widthCm: Double? = nil, heightCm: Double? = nil) async throws -> FoodAnalysis {
+        var prompt = foodAnalysisPrompt
+        if let w = widthCm, let h = heightCm {
+            prompt += String(format: "\n\nBased on reference object calibration, the main food item has approximate physical dimensions of: %.1f cm (width/longest side) x %.1f cm (height/shortest side). Use these dimensions to calibrate the volume, portion weight (in grams), and macro count of the food shown.", w, h)
+        }
         let imageData = image.jpegData(compressionQuality: 0.8)
         let raw = try await callAI(prompt: prompt, imageDataList: imageData.map { [$0] } ?? [])
         return try parseAnalysis(raw)
@@ -70,6 +75,21 @@ struct GeminiService {
     static func analyzeFood(text description: String) async throws -> FoodAnalysis {
         let prompt = textAnalysisPrompt(description)
         let raw = try await callAI(prompt: prompt, imageDataList: [])
+        return try parseAnalysis(raw)
+    }
+
+    // Feature 6: Batch recipe splitter — returns macros per 1/[portions] of the batch.
+    static func analyzeRecipe(ingredients: String, portions: Int) async throws -> FoodAnalysis {
+        let prompt = recipeSplitPrompt(ingredients, portions: max(1, portions))
+        let raw = try await callAI(prompt: prompt, imageDataList: [])
+        return try parseAnalysis(raw)
+    }
+
+    // Feature 2: Re-analyse a food image with restaurant context for higher accuracy.
+    static func analyzeImageWithContext(image: UIImage, restaurantName: String) async throws -> FoodAnalysis {
+        let prompt = foodAnalysisPrompt + "\n\n" + restaurantContextPrompt(restaurantName)
+        let imageData = image.jpegData(compressionQuality: 0.8)
+        let raw = try await callAI(prompt: prompt, imageDataList: imageData.map { [$0] } ?? [])
         return try parseAnalysis(raw)
     }
 
@@ -248,6 +268,32 @@ struct GeminiService {
         Return ONLY a JSON object (no markdown, no explanation):
         {"name":"Food Name","calories":350,"protein":25.0,"carbs":40.0,"fat":8.0,"emoji":"🍱","sugar":5.0,"fiber":3.0,"sodium":450.0,"serving_size_grams":280.0}
         Estimate for a typical single serving. All macros in grams.
+        """
+    }
+
+    // Feature 6: Recipe / Batch Cooking Splitter
+    static func recipeSplitPrompt(_ ingredients: String, portions: Int) -> String {
+        """
+        The user batch-cooked a recipe and wants to know the macros for ONE portion.
+        Ingredients for the ENTIRE batch: "\(ingredients)"
+        Number of portions (servings) this batch makes: \(portions)
+
+        Calculate the TOTAL macros for the whole batch first, then divide by \(portions) to get per-serving macros.
+        Return ONLY a JSON object for ONE portion (no markdown, no explanation):
+        {"name":"Recipe name (e.g. Homemade Chili)","calories":420,"protein":35.0,"carbs":42.0,"fat":12.0,"emoji":"🍲","sugar":6.0,"fiber":8.0,"sodium":820.0,"serving_size_grams":320.0}
+        All values are for 1/\(portions) of the entire batch.
+        """
+    }
+
+    // Feature 2: Location-Context Restaurant Refinement
+    static func restaurantContextPrompt(_ restaurantName: String) -> String {
+        """
+        This food photo was taken at or ordered from: \(restaurantName)
+        Using your knowledge of \(restaurantName)'s menu, refine the nutritional estimate.
+        Cross-reference visible food with likely menu items at \(restaurantName).
+        Return ONLY a refined JSON object (no markdown, no explanation):
+        {"name":"Specific menu item name at \(restaurantName)","calories":680,"protein":38.0,"carbs":72.0,"fat":22.0,"emoji":"🌯","sugar":8.0,"fiber":5.0,"sodium":1240.0,"serving_size_grams":450.0}
+        Prefer official nutritional data for \(restaurantName) when known.
         """
     }
 }

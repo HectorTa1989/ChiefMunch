@@ -7,6 +7,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 import java.time.ZoneId
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import kotlinx.serialization.json.*
 
 // ─────────────────────────────────────────────────────────────
 // ProfileRepository
@@ -63,6 +66,55 @@ class FoodRepository(
     }
 
     suspend fun clearAll() { prefs.setFoodEntries(emptyList()) }
+
+    // ── Feature 4: Zero-UI Email Ingestion Fetch & Sync ──────────────────
+
+    suspend fun fetchEmailIngestedEntries(token: String): List<FoodEntry> {
+        val client = OkHttpClient()
+        val request = Request.Builder()
+            .url("https://chiefmunch-email-worker.hectorta.workers.dev/fetch?token=$token")
+            .build()
+
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val response = client.newCall(request).execute()
+                val body = response.body?.string() ?: return@withContext emptyList()
+                if (!response.isSuccessful) return@withContext emptyList()
+
+                val json = Json { ignoreUnknownKeys = true }
+                val array = json.parseToJsonElement(body).jsonArray
+
+                val newEntries = array.map { element ->
+                    val obj = element.jsonObject
+                    FoodEntry(
+                        name             = obj["name"]?.jsonPrimitive?.content ?: "Email Logged Food",
+                        calories         = obj["calories"]?.jsonPrimitive?.int ?: 0,
+                        protein          = obj["protein"]?.jsonPrimitive?.double ?: 0.0,
+                        carbs            = obj["carbs"]?.jsonPrimitive?.double ?: 0.0,
+                        fat              = obj["fat"]?.jsonPrimitive?.double ?: 0.0,
+                        emoji            = obj["emoji"]?.jsonPrimitive?.content ?: "📧",
+                        sugar            = obj["sugar"]?.jsonPrimitive?.doubleOrNull,
+                        fiber            = obj["fiber"]?.jsonPrimitive?.doubleOrNull,
+                        sodium           = obj["sodium"]?.jsonPrimitive?.doubleOrNull,
+                        servingSizeGrams = obj["servingSizeGrams"]?.jsonPrimitive?.doubleOrNull,
+                        source           = FoodSource.EMAIL_INGEST,
+                        mealType         = MealType.currentMeal
+                    )
+                }
+                newEntries
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+    }
+
+    suspend fun syncEmailIngestedEntries(token: String): Int {
+        val newEntries = fetchEmailIngestedEntries(token)
+        if (newEntries.isNotEmpty()) {
+            newEntries.forEach { addEntry(it) }
+        }
+        return newEntries.size
+    }
 }
 
 // ─────────────────────────────────────────────────────────────

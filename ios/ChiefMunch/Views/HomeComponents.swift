@@ -106,6 +106,9 @@ private struct DayCell: View {
 struct CalorieCard: View {
     let consumed: Int
     let goal: Int
+    var rebalancedMessage: String = ""
+    var isRebalanced: Bool = false
+    var isOver: Bool = false
     let onTap: (() -> Void)?
 
     private var remaining: Int { max(0, goal - consumed) }
@@ -117,6 +120,15 @@ struct CalorieCard: View {
                 Text("Calories")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(textPrimary)
+                if isRebalanced {
+                    Text("Rebalanced")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(bgBase)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(isOver ? Color(hex: 0xF59E0B) : Color(hex: 0x10B981))
+                        .cornerRadius(6)
+                }
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13))
@@ -131,6 +143,13 @@ struct CalorieCard: View {
                 .font(.system(size: 14, weight: .medium))
                 .foregroundColor(textSecondary)
 
+            if isRebalanced && !rebalancedMessage.isEmpty {
+                Text(rebalancedMessage)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(isOver ? Color(hex: 0xF59E0B) : Color(hex: 0x10B981))
+                    .padding(.vertical, 2)
+            }
+
             // Progress bar
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
@@ -138,7 +157,7 @@ struct CalorieCard: View {
                         .frame(height: 10)
                     Capsule()
                         .fill(LinearGradient(
-                            colors: [cyanAccent, cyanGlow],
+                            colors: isOver ? [Color(hex: 0xF59E0B), Color(hex: 0xFBBF24)] : [cyanAccent, cyanGlow],
                             startPoint: .leading,
                             endPoint: .trailing
                         ))

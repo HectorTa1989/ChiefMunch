@@ -182,16 +182,26 @@ private struct MacroResultRow: View {
 // ─────────────────────────────────────────────────────────────
 
 struct ReviewAndLogFoodView: View {
-    let result: FoodAnalysis
     let mealType: MealType
-    @State private var portionMultiplier: Double = 1.0
     let onLog: (FoodAnalysis, Double) -> Void
     @Environment(\.dismiss) private var dismiss
 
-    private var scaledCalories: Int { Int(Double(result.calories) * portionMultiplier) }
-    private var scaledProtein:  Int { Int(Double(result.protein)  * portionMultiplier) }
-    private var scaledCarbs:    Int { Int(Double(result.carbs)    * portionMultiplier) }
-    private var scaledFat:      Int { Int(Double(result.fat)      * portionMultiplier) }
+    @State private var currentResult: FoodAnalysis
+    @State private var portionMultiplier: Double = 1.0
+    @State private var isRefining = false
+    @State private var refinementError: String? = nil
+    @State private var detectedRestaurant: String? = nil
+
+    init(result: FoodAnalysis, mealType: MealType, onLog: @escaping (FoodAnalysis, Double) -> Void) {
+        self.mealType = mealType
+        self.onLog = onLog
+        self._currentResult = State(initialValue: result)
+    }
+
+    private var scaledCalories: Int { Int(Double(currentResult.calories) * portionMultiplier) }
+    private var scaledProtein:  Int { Int(Double(currentResult.protein)  * portionMultiplier) }
+    private var scaledCarbs:    Int { Int(Double(currentResult.carbs)    * portionMultiplier) }
+    private var scaledFat:      Int { Int(Double(currentResult.fat)      * portionMultiplier) }
 
     var body: some View {
         NavigationStack {
@@ -200,7 +210,7 @@ struct ReviewAndLogFoodView: View {
 
                 VStack(spacing: 0) {
                     // ── Food photo
-                    if let img = result.capturedImage {
+                    if let img = currentResult.capturedImage {
                         Image(uiImage: img)
                             .resizable()
                             .scaledToFill()
@@ -217,7 +227,7 @@ struct ReviewAndLogFoodView: View {
                         VStack(spacing: 12) {
                             // ── Name + portion slider card
                             VStack(alignment: .leading, spacing: 14) {
-                                Text(result.name)
+                                Text(currentResult.name)
                                     .font(.system(size: 22, weight: .bold))
                                     .foregroundColor(textPrimary)
 
@@ -277,11 +287,74 @@ struct ReviewAndLogFoodView: View {
                             .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(bgOverlay, lineWidth: 1))
                             .padding(.horizontal, 16)
 
+                            // ── Location refinement card / button
+                            VStack(spacing: 8) {
+                                if isRefining {
+                                    HStack(spacing: 8) {
+                                        ProgressView().tint(cyanAccent)
+                                        Text("Detecting restaurant and refining macros...")
+                                            .font(.system(size: 13))
+                                            .foregroundColor(textSecondary)
+                                    }
+                                    .padding(.vertical, 8)
+                                } else {
+                                    Button {
+                                        refineWithLocation()
+                                    } label: {
+                                        HStack {
+                                            Image(systemName: "location.fill")
+                                                .font(.system(size: 14))
+                                            Text(detectedRestaurant != nil ? "Refined with \(detectedRestaurant!)" : "Refine with Location")
+                                                .font(.system(size: 14, weight: .bold))
+                                        }
+                                        .foregroundColor(bgBase)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 44)
+                                        .background(cyanAccent)
+                                        .cornerRadius(10)
+                                    }
+                                    
+                                    if let err = refinementError {
+                                        Text(err)
+                                            .font(.system(size: 12))
+                                            .foregroundColor(Color(hex: 0xEF4444))
+                                    }
+                                }
+                            }
+                            .padding(16)
+                            .background(bgSurface)
+                            .cornerRadius(14)
+                            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(bgOverlay, lineWidth: 1))
+                            .padding(.horizontal, 16)
+
+                            if let w = currentResult.widthCm, let h = currentResult.heightCm {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("📏 AR Portion Calibration")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundColor(cyanAccent)
+                                        .padding(.bottom, 2)
+                                    
+                                    Text(String(format: "Estimated size: %.1f cm × %.1f cm", w, h))
+                                        .font(.system(size: 15, weight: .bold))
+                                        .foregroundColor(textPrimary)
+                                    
+                                    Text("Portion volume and calorie density calibrated using reference object scaling.")
+                                        .font(.system(size: 11))
+                                        .foregroundColor(textSecondary)
+                                }
+                                .padding(16)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(bgSurface)
+                                .cornerRadius(14)
+                                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(cyanAccent.opacity(0.3), lineWidth: 1))
+                                .padding(.horizontal, 16)
+                            }
+
                             Spacer(minLength: 20)
 
                             // ── Log Meal button (full-width pill)
                             Button {
-                                onLog(result, portionMultiplier)
+                                onLog(currentResult, portionMultiplier)
                                 dismiss()
                             } label: {
                                 Text("Log Meal")
@@ -309,6 +382,46 @@ struct ReviewAndLogFoodView: View {
     private var portionLabel: String {
         if portionMultiplier == 1.0 { return "1 Serving" }
         return String(format: "%.2g× Serving", portionMultiplier)
+    }
+
+    private func refineWithLocation() {
+        isRefining = true
+        refinementError = nil
+        
+        Task {
+            let restaurant = await LocationContextService.shared.findNearbyPOI()
+            guard let restaurant = restaurant else {
+                await MainActor.run {
+                    isRefining = false
+                    refinementError = "No nearby restaurants found or location access denied."
+                }
+                return
+            }
+            
+            await MainActor.run {
+                self.detectedRestaurant = restaurant
+            }
+            
+            do {
+                let image = currentResult.capturedImage ?? UIImage()
+                let refined = try await GeminiService.analyzeImageWithContext(image: image, restaurantName: restaurant)
+                
+                await MainActor.run {
+                    var updated = refined
+                    updated.capturedImage = currentResult.capturedImage
+                    updated.widthCm = currentResult.widthCm
+                    updated.heightCm = currentResult.heightCm
+                    
+                    self.currentResult = updated
+                    self.isRefining = false
+                }
+            } catch {
+                await MainActor.run {
+                    self.isRefining = false
+                    self.refinementError = "AI refinement failed: \(error.localizedDescription)"
+                }
+            }
+        }
     }
 }
 

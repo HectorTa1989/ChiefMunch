@@ -38,7 +38,7 @@ enum MealType: String, Codable, CaseIterable, Identifiable {
 // ─────────────────────────────────────────────────────────────
 
 enum FoodSource: String, Codable {
-    case snapFood, nutritionLabel, barcode, textInput, manual
+    case snapFood, nutritionLabel, barcode, textInput, manual, emailIngest
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -259,4 +259,40 @@ struct WidgetSnapshot: Codable {
     var proteinGoal: Int = 150
     var themeColorKey: String = AppThemeColor.defaultColor.rawValue
     var lastUpdated: Date = Date()
+}
+
+// ─────────────────────────────────────────────────────────────
+// MARK: - Weekly Rolling State
+// ─────────────────────────────────────────────────────────────
+
+struct WeeklyRollingState {
+    var enabled: Bool = false
+    var adjustedDailyGoal: Int = 0
+    var remainingDays: Int = 1
+    var weekConsumed: Int = 0
+    var weekBudget: Int = 0
+
+    var isOver: Bool { weekConsumed > weekBudget }
+    var weekRemaining: Int { max(0, weekBudget - weekConsumed) }
+    var rebalancedMessage: String {
+        guard enabled else { return "" }
+        if weekConsumed <= weekBudget {
+            return "On track for the week 🎯"
+        } else if remainingDays <= 1 {
+            return "You're over this week — start fresh Monday!"
+        } else {
+            return "Over today, no worries! Try ~\(adjustedDailyGoal) kcal over the next \(remainingDays) days."
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+// MARK: - Health Insight
+// ─────────────────────────────────────────────────────────────
+
+struct HealthInsight: Codable, Identifiable {
+    var id: UUID = UUID()
+    let emoji: String
+    let message: String
+    let suggestion: String
 }

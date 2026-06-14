@@ -8,6 +8,7 @@ private let cyan          = Color(hex: 0x00D4D4)
 private let bgBase        = Color(hex: 0x09090B)
 private let bgSurface     = Color(hex: 0x0C0C0F)
 private let bgSurface2    = Color(hex: 0x141418)
+private let bgSurface3    = Color(hex: 0x1A1A1F)
 private let bgOverlay     = Color(hex: 0x27272A)
 private let textPrimary   = Color(hex: 0xFAFAFA)
 private let textSecondary = Color(hex: 0xA1A1AA)
@@ -19,13 +20,15 @@ private let textMuted     = Color(hex: 0x52525B)
 // ─────────────────────────────────────────────────────────────
 
 struct VoiceInputSheet: View {
-    let onResult: (String) -> Void
+    let onResult: (String, Bool, Int) -> Void
     let onDismiss: () -> Void
 
     @State private var isRecording  = false
     @State private var transcript   = ""
     @State private var permissionDenied = false
     @State private var pulse        = false
+    @State private var isRecipeMode = false
+    @State private var portions     = 4
 
     private let recognizer = SFSpeechRecognizer(locale: .current)
     @State private var audioEngine    = AVAudioEngine()
@@ -39,6 +42,67 @@ struct VoiceInputSheet: View {
 
             Text("Voice Food Entry")
                 .font(.system(size: 20, weight: .bold)).foregroundColor(textPrimary)
+
+            // Custom mode toggle
+            HStack(spacing: 0) {
+                Button {
+                    withAnimation { isRecipeMode = false }
+                } label: {
+                    Text("Single Food")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(isRecipeMode ? textSecondary : bgBase)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity)
+                        .background(!isRecipeMode ? cyan : Color.clear)
+                        .cornerRadius(8)
+                }
+                Button {
+                    withAnimation { isRecipeMode = true }
+                } label: {
+                    Text("Batch Recipe")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(!isRecipeMode ? textSecondary : bgBase)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity)
+                        .background(isRecipeMode ? cyan : Color.clear)
+                        .cornerRadius(8)
+                }
+            }
+            .background(bgSurface2)
+            .cornerRadius(8)
+            .padding(.horizontal, 24)
+
+            // Portions stepper if recipe mode is active
+            if isRecipeMode {
+                HStack {
+                    Text("Split into Portions:")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(textSecondary)
+                    Spacer()
+                    HStack(spacing: 16) {
+                        Button {
+                            if portions > 1 { portions -= 1 }
+                        } label: {
+                            Image(systemName: "minus.circle.fill")
+                                .font(.system(size: 24))
+                                .foregroundColor(cyan)
+                        }
+                        Text("\(portions)")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(textPrimary)
+                            .frame(width: 30)
+                        Button {
+                            portions += 1
+                        } label: {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.system(size: 24))
+                                .foregroundColor(cyan)
+                        }
+                    }
+                }
+                .padding(.horizontal, 24)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
 
             // Mic button
             ZStack {
@@ -88,7 +152,7 @@ struct VoiceInputSheet: View {
 
                 Button("Analyse Meal") {
                     stopRecording()
-                    if !transcript.isEmpty { onResult(transcript) }
+                    if !transcript.isEmpty { onResult(transcript, isRecipeMode, portions) }
                 }
                 .foregroundColor(bgBase)
                 .padding(.horizontal, 20).padding(.vertical, 12)

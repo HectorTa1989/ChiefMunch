@@ -26,6 +26,22 @@ enum class AIProvider {
     @SerialName("Ollama (Local)")  OLLAMA,
     @SerialName("Custom (OpenAI-compatible)") CUSTOM_OPENAI;
 
+    val apiKeyName: String get() = when (this) {
+        GEMINI        -> "Google Gemini"
+        OPENAI        -> "OpenAI"
+        ANTHROPIC     -> "Anthropic Claude"
+        XAI           -> "xAI Grok"
+        OPENROUTER    -> "OpenRouter"
+        TOGETHER_AI   -> "Together AI"
+        GROQ          -> "Groq"
+        HUGGING_FACE  -> "Hugging Face"
+        FIREWORKS     -> "Fireworks AI"
+        DEEP_INFRA    -> "DeepInfra"
+        MISTRAL       -> "Mistral"
+        OLLAMA        -> "Ollama (Local)"
+        CUSTOM_OPENAI -> "Custom (OpenAI-compatible)"
+    }
+
     @get:StringRes
     val displayNameRes: Int get() = when (this) {
         GEMINI       -> R.string.ai_provider_gemini

@@ -19,6 +19,7 @@ struct ChatView: View {
     @Environment(ProfileStore.self) private var profileStore
     @Environment(StoreManager.self) private var storeManager
     @Environment(ChatStore.self) private var store
+    @Environment(HealthKitManager.self) private var healthKit
 
     @State private var inputText = ""
     @State private var isTyping  = false
@@ -119,7 +120,7 @@ struct ChatView: View {
         inputText = ""
         isTyping = true
         Task {
-            await store.send(text, foodStore: foodStore, profileStore: profileStore, storeManager: storeManager)
+            await store.send(text, foodStore: foodStore, profileStore: profileStore, storeManager: storeManager, healthKit: healthKit)
             isTyping = false
         }
     }

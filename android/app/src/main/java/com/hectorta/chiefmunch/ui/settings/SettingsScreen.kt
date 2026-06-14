@@ -82,14 +82,30 @@ fun SettingsScreen(container: AppContainer, nav: NavController) {
             onCheck = vm::setUseMetric
         )
 
-        // ── Health Connect
-        SectionLabel("Health Connect")
+        // ── Goals
+        SectionLabel("Goals")
+        SwitchRow(
+            icon = Icons.Outlined.TrendingUp,
+            title = "Weekly Rolling Goals",
+            subtitle = "Empathetic rebalancing across the week",
+            checked = state.weeklyRollingEnabled,
+            onCheck = vm::setWeeklyRolling
+        )
+
+        // ── Integrations
+        SectionLabel("Integrations")
         SwitchRow(
             icon = Icons.Outlined.Favorite,
             title = "Sync with Health Connect",
             subtitle = "Import calories burned & steps",
             checked = state.healthConnectEnabled,
             onCheck = vm::setHealthConnect
+        )
+        SettingRow(
+            icon = Icons.Outlined.Email,
+            title = "Email Logging",
+            subtitle = "Forward receipts to log meals",
+            onClick = { nav.navigate("settings_email") }
         )
 
         // ── Notifications

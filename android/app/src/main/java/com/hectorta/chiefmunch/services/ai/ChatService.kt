@@ -19,9 +19,12 @@ import java.util.concurrent.TimeUnit
  * Keeps last 20 messages as context to manage token cost.
  * Ported from fud-ai ChatService (MIT).
  */
+import com.hectorta.chiefmunch.services.health.HealthConnectManager
+
 class ChatService(
     private val prefs: PreferencesStore,
-    private val keyStore: KeyStore
+    private val keyStore: KeyStore,
+    private val health: HealthConnectManager
 ) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -44,10 +47,26 @@ class ChatService(
         val apiKey = keyStore.apiKey(provider)
         val recent = history.takeLast(20)
 
+        // Feature 5: read health metrics context for coach prompt refinement
+        val sleepHours = health.readSleepDurationHours()
+        val steps      = health.readStepsToday()
+        val activeCals = health.readActiveCaloriesToday()
+
+        val healthContext = buildString {
+            if (sleepHours != null || steps != null || activeCals != null) {
+                append("\n\n[Health Connect Context for Today]")
+                if (sleepHours != null) append("\n- Sleep duration: %.1f hours".format(sleepHours))
+                if (steps != null) append("\n- Steps: $steps")
+                if (activeCals != null) append("\n- Active Calories Burned: ${activeCals.toInt()} kcal")
+                append("\nIf the user asks about energy, diet, or fatigue, mention/use these metrics empathetically (e.g. recommend magnesium/sleep prep foods if sleep is low, or refueling options if steps/calories are high).")
+            }
+        }
+        val dynamicPrompt = SYSTEM_PROMPT + healthContext
+
         val content = when (provider) {
-            AIProvider.ANTHROPIC -> callAnthropic(model, apiKey ?: error("No Anthropic key"), recent)
-            AIProvider.GEMINI    -> callGemini(model, apiKey, recent)
-            else                 -> callOpenAICompat(provider, model, apiKey, recent)
+            AIProvider.ANTHROPIC -> callAnthropic(model, apiKey ?: error("No Anthropic key"), recent, dynamicPrompt)
+            AIProvider.GEMINI    -> callGemini(model, apiKey, recent, dynamicPrompt)
+            else                 -> callOpenAICompat(provider, model, apiKey, recent, dynamicPrompt)
         }
 
         return ChatMessage(
@@ -58,8 +77,8 @@ class ChatService(
         )
     }
 
-    private fun messagesToOpenAI(msgs: List<ChatMessage>) = buildJsonArray {
-        addJsonObject { put("role", "system"); put("content", SYSTEM_PROMPT) }
+    private fun messagesToOpenAI(msgs: List<ChatMessage>, systemPrompt: String) = buildJsonArray {
+        addJsonObject { put("role", "system"); put("content", systemPrompt) }
         msgs.forEach { m ->
             addJsonObject {
                 put("role", if (m.isFromUser) "user" else "assistant")
@@ -68,10 +87,10 @@ class ChatService(
         }
     }
 
-    private fun callOpenAICompat(provider: AIProvider, model: String, apiKey: String?, msgs: List<ChatMessage>): String {
+    private fun callOpenAICompat(provider: AIProvider, model: String, apiKey: String?, msgs: List<ChatMessage>, systemPrompt: String): String {
         val body = buildJsonObject {
             put("model", model)
-            put("messages", messagesToOpenAI(msgs))
+            put("messages", messagesToOpenAI(msgs, systemPrompt))
             put("max_tokens", 512)
             put("temperature", 0.7)
         }
@@ -82,7 +101,7 @@ class ChatService(
             ?: "I couldn't generate a response. Please try again."
     }
 
-    private fun callGemini(model: String, apiKey: String?, msgs: List<ChatMessage>): String {
+    private fun callGemini(model: String, apiKey: String?, msgs: List<ChatMessage>, systemPrompt: String): String {
         val base = AIProvider.GEMINI.baseUrl
         val url  = if (apiKey != null) "$base/models/$model:generateContent?key=$apiKey"
                    else "$base/models/$model:generateContent"
@@ -97,7 +116,7 @@ class ChatService(
         val body = buildJsonObject {
             put("contents", contents)
             putJsonObject("systemInstruction") {
-                putJsonArray("parts") { addJsonObject { put("text", SYSTEM_PROMPT) } }
+                putJsonArray("parts") { addJsonObject { put("text", systemPrompt) } }
             }
         }
         val resp = post(url, body.toString(), emptyMap())
@@ -107,7 +126,7 @@ class ChatService(
             ?: "I couldn't generate a response. Please try again."
     }
 
-    private fun callAnthropic(model: String, apiKey: String, msgs: List<ChatMessage>): String {
+    private fun callAnthropic(model: String, apiKey: String, msgs: List<ChatMessage>, systemPrompt: String): String {
         val messages = buildJsonArray {
             msgs.forEach { m ->
                 addJsonObject {
@@ -119,7 +138,7 @@ class ChatService(
         val body = buildJsonObject {
             put("model", model)
             put("max_tokens", 512)
-            put("system", SYSTEM_PROMPT)
+            put("system", systemPrompt)
             put("messages", messages)
         }
         val resp = post("${AIProvider.ANTHROPIC.baseUrl}/messages", body.toString(),

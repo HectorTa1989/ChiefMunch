@@ -1,0 +1,12 @@
+name = "chiefmunch-email-worker"
+main = "src/index.ts"
+compatibility_date = "2024-05-29"
+
+# Variables
+[vars]
+# GEMINI_API_KEY = "..." (Recommend setting this as a Cloudflare Secret)
+
+# KV Namespace for storing pending food entries
+[[kv_namespaces]]
+binding = "CHIEF_MUNCH_KV"
+id = "YOUR_KV_NAMESPACE_ID_HERE"

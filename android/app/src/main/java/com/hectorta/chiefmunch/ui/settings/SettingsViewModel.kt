@@ -3,6 +3,7 @@ package com.hectorta.chiefmunch.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.hectorta.chiefmunch.AppContainer
+import com.hectorta.chiefmunch.models.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
@@ -14,7 +15,8 @@ data class SettingsState(
     val themeColorKey: String = "cyan",
     val useMetric: Boolean = true,
     val healthConnectEnabled: Boolean = false,
-    val notificationsEnabled: Boolean = false
+    val notificationsEnabled: Boolean = false,
+    val weeklyRollingEnabled: Boolean = false
 )
 
 class SettingsViewModel(private val container: AppContainer) : ViewModel() {
@@ -28,8 +30,18 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
             container.prefs.selectedAIProvider,
             container.prefs.appThemeColor,
             container.prefs.useMetric,
-            container.prefs.notificationsEnabled
-        ) { profile, provider, colorKey, metric, notifs ->
+            container.prefs.notificationsEnabled,
+            container.prefs.weeklyRollingEnabled,
+            container.prefs.healthConnectEnabled
+        ) { array ->
+            val profile = array[0] as? UserProfile
+            val provider = array[1] as? String
+            val colorKey = array[2] as String
+            val metric = array[3] as Boolean
+            val notifs = array[4] as Boolean
+            val weeklyRolling = array[5] as Boolean
+            val healthConnect = array[6] as Boolean
+
             _state.value.copy(
                 profileName   = profile?.displayName ?: "User",
                 profileSummary = profile?.let {
@@ -39,7 +51,9 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                 selectedProvider      = provider ?: "Google Gemini",
                 themeColorKey         = colorKey,
                 useMetric             = metric,
-                notificationsEnabled  = notifs
+                notificationsEnabled  = notifs,
+                weeklyRollingEnabled  = weeklyRolling,
+                healthConnectEnabled  = healthConnect
             )
         }
             .onEach { _state.value = it }
@@ -56,6 +70,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     fun setThemeColor(key: String) { viewModelScope.launch { container.prefs.setAppThemeColor(key) } }
     fun setUseMetric(v: Boolean)   { viewModelScope.launch { container.prefs.setUseMetric(v) } }
     fun setHealthConnect(v: Boolean) { viewModelScope.launch { container.prefs.setHealthConnectEnabled(v) } }
+    fun setWeeklyRolling(v: Boolean) { viewModelScope.launch { container.prefs.setWeeklyRollingEnabled(v) } }
     fun setNotifications(v: Boolean) { viewModelScope.launch { container.prefs.setNotificationsEnabled(v) } }
     fun promptClearData() { viewModelScope.launch { container.prefs.clearAll() } }
 }

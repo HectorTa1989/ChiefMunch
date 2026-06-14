@@ -2,11 +2,18 @@ package com.hectorta.chiefmunch.ui.voice
 
 import android.Manifest
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Mic
@@ -18,17 +25,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hectorta.chiefmunch.AppContainer
 import com.hectorta.chiefmunch.models.FoodEntry
+import com.hectorta.chiefmunch.models.MealType
 import com.hectorta.chiefmunch.ui.theme.*
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 // ─────────────────────────────────────────────────────────────
 // Voice Entry — Speech-to-text → AI analysis
+// Feature 6: Recipe / Batch Cooking Splitter integrated
 // ─────────────────────────────────────────────────────────────
 
 @Composable
@@ -41,7 +52,6 @@ fun VoiceEntryScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // Permission
     var hasPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -54,7 +64,6 @@ fun VoiceEntryScreen(
     LaunchedEffect(Unit) {
         if (!hasPermission) launcher.launch(Manifest.permission.RECORD_AUDIO)
     }
-
     LaunchedEffect(Unit) {
         vm.toastEvent.collectLatest { msg ->
             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -65,11 +74,15 @@ fun VoiceEntryScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(AppColors.AppBg)
-            .padding(16.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        // ── Top bar
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
@@ -83,108 +96,325 @@ fun VoiceEntryScreen(
             )
         }
 
-        Spacer(Modifier.height(32.dp))
+        Spacer(Modifier.height(16.dp))
 
         if (!hasPermission) {
-            Text("Microphone permission required", color = TextMuted)
-        } else {
-            // Transcript display
-            if (uiState.transcript.isNotEmpty()) {
-                Text(
-                    "\"${uiState.transcript}\"",
-                    color = TextPrimary,
-                    style = MaterialTheme.typography.bodyLarge,
+            Text("Microphone permission required", color = TextMuted, modifier = Modifier.padding(32.dp))
+            return@Column
+        }
+
+        // ── Mode Toggle (Single Food / Batch Recipe)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(BgSurface)
+                .border(1.dp, BgOverlay, RoundedCornerShape(14.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            VoiceMode.entries.forEach { mode ->
+                val active = mode == uiState.mode
+                val label = when (mode) {
+                    VoiceMode.SINGLE_FOOD  -> "🍽️  Single Food"
+                    VoiceMode.BATCH_RECIPE -> "🫕  Batch Recipe"
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (active) CyanAccent else BgSurface,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(BgSurface)
-                        .padding(16.dp)
-                )
-                Spacer(Modifier.height(16.dp))
+                        .weight(1f)
+                        .clickable { vm.setMode(mode) }
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                            color = if (active) BgBase else TextMuted
+                        ),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 10.dp)
+                    )
+                }
             }
+        }
 
-            if (uiState.isListening) {
-                Text("Listening...", color = CyanAccent)
-                Spacer(Modifier.height(16.dp))
-            }
+        Spacer(Modifier.height(12.dp))
 
-            if (uiState.isAnalyzing) {
-                CircularProgressIndicator(color = CyanAccent)
-                Spacer(Modifier.height(16.dp))
-                Text("Analyzing...", color = CyanAccent)
-            }
+        // ── Hint text per mode
+        Text(
+            text = when (uiState.mode) {
+                VoiceMode.SINGLE_FOOD  -> "Say what you ate, e.g.\n\"Two scrambled eggs with toast\""
+                VoiceMode.BATCH_RECIPE -> "Describe all ingredients in the WHOLE batch,\ne.g. \"2 lbs beef, 2 cans beans, 1 can tomatoes\""
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = TextMuted,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 24.dp)
+        )
 
-            // Mic button
-            Box(
+        // ── Portions stepper (Batch Recipe mode only)
+        AnimatedVisibility(
+            visible = uiState.mode == VoiceMode.BATCH_RECIPE,
+            enter = fadeIn() + slideInVertically(),
+            exit = fadeOut()
+        ) {
+            Column(
                 modifier = Modifier
-                    .size(80.dp)
-                    .clip(CircleShape)
-                    .background(if (uiState.isListening) MaterialTheme.colorScheme.error else CyanAccent)
-                    .clickable {
-                        if (uiState.isListening) vm.stopListening()
-                        else vm.startListening(context)
-                    },
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(BgSurface)
+                    .border(1.dp, BgOverlay, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
             ) {
-                Icon(
-                    if (uiState.isListening) Icons.Default.Stop else Icons.Default.Mic,
-                    contentDescription = if (uiState.isListening) "Stop" else "Record",
-                    tint = BgBase,
-                    modifier = Modifier.size(36.dp)
+                Text(
+                    "How many portions does this batch make?",
+                    style = MaterialTheme.typography.bodyMedium.copy(color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    FilledIconButton(
+                        onClick = { vm.setPortions(uiState.portions - 1) },
+                        modifier = Modifier.size(40.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = BgSurface2, contentColor = TextPrimary)
+                    ) { Text("−", style = MaterialTheme.typography.titleMedium) }
+
+                    Text(
+                        text = uiState.portions.toString(),
+                        style = MaterialTheme.typography.displaySmall.copy(
+                            fontWeight = FontWeight.Black,
+                            color = CyanAccent
+                        ),
+                        modifier = Modifier
+                            .widthIn(min = 80.dp)
+                            .padding(horizontal = 16.dp),
+                        textAlign = TextAlign.Center
+                    )
+
+                    FilledIconButton(
+                        onClick = { vm.setPortions(uiState.portions + 1) },
+                        modifier = Modifier.size(40.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = CyanAccent, contentColor = BgBase)
+                    ) { Text("+", style = MaterialTheme.typography.titleMedium) }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "You'll get macros for 1 of ${uiState.portions} portions",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
+        }
 
-            Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(16.dp))
 
-            // Result
-            uiState.result?.let { entry ->
-                VoiceResultCard(
-                    entry = entry,
-                    onSave = {
-                        scope.launch {
-                            vm.saveResult()
-                            onBack()
-                        }
-                    },
-                    onRetry = { vm.retry() }
+        // ── Transcript bubble
+        if (uiState.transcript.isNotEmpty()) {
+            Text(
+                "\"${uiState.transcript}\"",
+                color = TextPrimary,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(BgSurface)
+                    .border(1.dp, BgOverlay, RoundedCornerShape(14.dp))
+                    .padding(16.dp),
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(16.dp))
+        }
+
+        if (uiState.isListening) {
+            Text("Listening...", color = CyanAccent, fontSize = 16.sp)
+            Spacer(Modifier.height(12.dp))
+        }
+
+        if (uiState.isAnalyzing) {
+            CircularProgressIndicator(color = CyanAccent)
+            Spacer(Modifier.height(12.dp))
+            Text(
+                if (uiState.mode == VoiceMode.BATCH_RECIPE) "Calculating per-portion macros..." else "Analyzing...",
+                color = CyanAccent,
+                fontSize = 14.sp
+            )
+        }
+
+        // ── Mic button
+        Box(
+            modifier = Modifier
+                .size(88.dp)
+                .clip(CircleShape)
+                .background(if (uiState.isListening) ColorError else CyanAccent)
+                .clickable {
+                    if (uiState.isListening) vm.stopListening()
+                    else vm.startListening(context)
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                if (uiState.isListening) Icons.Default.Stop else Icons.Default.Mic,
+                contentDescription = if (uiState.isListening) "Stop" else "Record",
+                tint = BgBase,
+                modifier = Modifier.size(40.dp)
+            )
+        }
+
+        Spacer(Modifier.height(24.dp))
+
+        // ── Result card
+        uiState.result?.let { entry ->
+            VoiceResultCard(
+                entry = entry,
+                mode = uiState.mode,
+                portions = uiState.portions,
+                onSave = { mealType ->
+                    scope.launch {
+                        val saved = entry.copy(mealType = mealType)
+                        container.foodRepository.addEntry(saved)
+                        Toast.makeText(context, "${entry.name} added to ${mealType.displayName}", Toast.LENGTH_SHORT).show()
+                        onBack()
+                    }
+                },
+                onRetry = { vm.retry() }
+            )
+        }
+
+        uiState.error?.let {
+            Spacer(Modifier.height(12.dp))
+            Text(it, color = ColorError, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 24.dp), textAlign = TextAlign.Center)
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Voice Result Card — premium layout matching CameraScreen pattern
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+private fun VoiceResultCard(
+    entry: FoodEntry,
+    mode: VoiceMode,
+    portions: Int,
+    onSave: (MealType) -> Unit,
+    onRetry: () -> Unit
+) {
+    var selectedMeal by remember { mutableStateOf(entry.mealType) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(BgSurface)
+            .border(1.dp, BgOverlay, RoundedCornerShape(20.dp))
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Hero
+        Text(entry.emoji ?: "🍽️", fontSize = 52.sp)
+
+        Text(
+            entry.name,
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold, color = TextPrimary),
+            textAlign = TextAlign.Center
+        )
+
+        if (mode == VoiceMode.BATCH_RECIPE) {
+            Surface(shape = RoundedCornerShape(20.dp), color = CyanAccentBg) {
+                Text(
+                    "1 of $portions portions",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CyanAccent,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                 )
             }
+        }
 
-            uiState.error?.let {
-                Text(it, color = MaterialTheme.colorScheme.error)
+        // Calorie number
+        Text(
+            "${entry.calories}",
+            style = MaterialTheme.typography.displayMedium.copy(
+                fontWeight = FontWeight.Black, color = CyanAccent, fontSize = 56.sp
+            )
+        )
+        Text("CALORIES", style = MaterialTheme.typography.labelLarge.copy(
+            color = TextMuted, letterSpacing = 3.sp
+        ))
+
+        // Macros row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            MacroPill("Protein", "%.1f g".format(entry.protein))
+            MacroPill("Carbs",   "%.1f g".format(entry.carbs))
+            MacroPill("Fat",     "%.1f g".format(entry.fat))
+        }
+
+        // Meal type chips
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            MealType.entries.forEach { meal ->
+                val active = meal == selectedMeal
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (active) CyanAccent else BgSurface2,
+                    modifier = Modifier.weight(1f).clickable { selectedMeal = meal }
+                ) {
+                    Text(
+                        meal.displayName,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                            color = if (active) BgBase else TextMuted
+                        ),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 2.dp)
+                    )
+                }
             }
+        }
+
+        // CTAs
+        Button(
+            onClick = { onSave(selectedMeal) },
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = BgBase),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Text("Log to ${selectedMeal.displayName}", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold))
+        }
+
+        TextButton(onClick = onRetry) {
+            Text("Try Again", color = TextMuted)
         }
     }
 }
 
 @Composable
-private fun VoiceResultCard(
-    entry: FoodEntry,
-    onSave: () -> Unit,
-    onRetry: () -> Unit
-) {
+private fun MacroPill(label: String, value: String) {
     Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(BgSurface)
-            .padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .clip(RoundedCornerShape(12.dp))
+            .background(BgSurface2)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Text(entry.name, color = TextPrimary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(8.dp))
-        Text("%.0f kcal".format(entry.calories.toDouble()), color = CyanAccent, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(4.dp))
-        Text("P: %.1fg · C: %.1fg · F: %.1fg".format(entry.protein, entry.carbs, entry.fat), color = TextSecondary)
-        Spacer(Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            TextButton(onClick = onRetry) { Text("Retry", color = TextMuted) }
-            Button(
-                onClick = onSave,
-                colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = BgBase)
-            ) {
-                Text("Save")
-            }
-        }
+        Text(value, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold, color = TextPrimary))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = TextMuted)
     }
 }

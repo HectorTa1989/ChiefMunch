@@ -30,6 +30,34 @@
 # Data models (must survive serialization)
 -keep class com.hectorta.chiefmunch.models.** { *; }
 
+# CameraX
+-keep class androidx.camera.core.** { *; }
+-keep class androidx.camera.camera2.** { *; }
+-keep class androidx.camera.lifecycle.** { *; }
+-keep class androidx.camera.view.** { *; }
+
+# ML Kit barcode
+-keep class com.google.mlkit.vision.barcode.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_barcode.** { *; }
+
+# Play App Update
+-keep class com.google.android.play.core.** { *; }
+-dontwarn com.google.android.play.core.**
+
+# Vico charts
+-keep class com.patrykandpatrick.vico.** { *; }
+
+# DataStore Preferences
+-keep class androidx.datastore.** { *; }
+
+# Security Crypto (EncryptedSharedPreferences)
+-keep class androidx.security.crypto.** { *; }
+
+# Coroutines
+-keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
+-keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
+-keepclassmembers class kotlinx.coroutines.** { *; }
+
 # Prevent stripping enum companion
 -keepclassmembers enum * {
     public static **[] values();

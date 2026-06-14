@@ -32,8 +32,8 @@ class KeyStore(context: Context) {
 
     // ── Typed shortcuts ────────────────────────────────────────────────
 
-    fun apiKey(provider: AIProvider): String?            = getKey(provider.name)
-    fun setApiKey(provider: AIProvider, key: String?)    = setKey(provider.name, key)
+    fun apiKey(provider: AIProvider): String?            = getKey(provider.apiKeyName)
+    fun setApiKey(provider: AIProvider, key: String?)    = setKey(provider.apiKeyName, key)
 
     fun customBaseUrl(provider: AIProvider): String?     = prefs.getString(BASE_PREFIX + provider.name, null)
     fun setCustomBaseUrl(provider: AIProvider, url: String?) {

@@ -29,6 +29,8 @@ import com.hectorta.chiefmunch.ui.onboarding.OnboardingScreen
 import com.hectorta.chiefmunch.ui.progress.ProgressScreen
 import com.hectorta.chiefmunch.ui.recent.RecentMealsScreen
 import com.hectorta.chiefmunch.ui.search.FoodSearchScreen
+import com.hectorta.chiefmunch.ui.settings.ApiKeyScreen
+import com.hectorta.chiefmunch.ui.settings.EmailLoggingScreen
 import com.hectorta.chiefmunch.ui.settings.OptionalNutrientGoalsScreen
 import com.hectorta.chiefmunch.ui.settings.SettingsScreen
 import com.hectorta.chiefmunch.ui.voice.VoiceEntryScreen
@@ -46,6 +48,10 @@ private object Routes {
     const val CAMERA_SCAN = "camera_scan"
     const val VOICE_ENTRY = "voice_entry"
     const val RECENT_MEALS = "recent_meals"
+    const val SETTINGS_API_KEY = "settings_apikey"
+    const val SETTINGS_AI = "settings_ai"
+    const val SETTINGS_PROFILE = "settings_profile"
+    const val SETTINGS_EMAIL = "settings_email"
 
     val bottomTabs = setOf(HOME, PROGRESS, COACH, SETTINGS)
 }
@@ -128,6 +134,20 @@ fun ChiefMunchNavHost(
                 }
                 composable(Routes.RECENT_MEALS) {
                     RecentMealsScreen(container = container, onBack = { nav.popBackStack() })
+                }
+                composable(Routes.SETTINGS_API_KEY) {
+                    ApiKeyScreen(container = container, onBack = { nav.popBackStack() })
+                }
+                // settings_ai and settings_profile currently redirect back to main Settings
+                // until dedicated screens are built
+                composable(Routes.SETTINGS_AI) {
+                    SettingsScreen(container = container, nav = nav)
+                }
+                composable(Routes.SETTINGS_PROFILE) {
+                    SettingsScreen(container = container, nav = nav)
+                }
+                composable(Routes.SETTINGS_EMAIL) {
+                    EmailLoggingScreen(container = container, onBack = { nav.popBackStack() })
                 }
             }
         }
