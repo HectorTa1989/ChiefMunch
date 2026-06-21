@@ -44,7 +44,7 @@ class ChatService(
             AIProvider.valueOf(providerName.uppercase().replace(" ", "_").replace("-", "_"))
         }.getOrDefault(AIProvider.GEMINI)
         val model  = prefs.selectedAIModel.first() ?: provider.models.firstOrNull() ?: "gemini-2.5-flash"
-        val apiKey = keyStore.apiKey(provider)
+        val (baseUrl, apiKey) = keyStore.resolveBaseUrlAndKey(provider)
         val recent = history.takeLast(20)
 
         // Feature 5: read health metrics context for coach prompt refinement
@@ -64,9 +64,9 @@ class ChatService(
         val dynamicPrompt = SYSTEM_PROMPT + healthContext
 
         val content = when (provider) {
-            AIProvider.ANTHROPIC -> callAnthropic(model, apiKey ?: error("No Anthropic key"), recent, dynamicPrompt)
-            AIProvider.GEMINI    -> callGemini(model, apiKey, recent, dynamicPrompt)
-            else                 -> callOpenAICompat(provider, model, apiKey, recent, dynamicPrompt)
+            AIProvider.ANTHROPIC -> callAnthropic(baseUrl, model, apiKey ?: error("No Anthropic key"), recent, dynamicPrompt)
+            AIProvider.GEMINI    -> callGemini(baseUrl, model, apiKey, recent, dynamicPrompt)
+            else                 -> callOpenAICompat(baseUrl, provider, model, apiKey, recent, dynamicPrompt)
         }
 
         return ChatMessage(
@@ -87,7 +87,7 @@ class ChatService(
         }
     }
 
-    private fun callOpenAICompat(provider: AIProvider, model: String, apiKey: String?, msgs: List<ChatMessage>, systemPrompt: String): String {
+    private fun callOpenAICompat(baseUrl: String, provider: AIProvider, model: String, apiKey: String?, msgs: List<ChatMessage>, systemPrompt: String): String {
         val body = buildJsonObject {
             put("model", model)
             put("messages", messagesToOpenAI(msgs, systemPrompt))
@@ -95,16 +95,15 @@ class ChatService(
             put("temperature", 0.7)
         }
         val headers = if (apiKey != null) mapOf("Authorization" to "Bearer $apiKey") else emptyMap()
-        val resp = post("${provider.baseUrl}/chat/completions", body.toString(), headers)
+        val resp = post("$baseUrl/chat/completions", body.toString(), headers)
         return Json.parseToJsonElement(resp).jsonObject["choices"]?.jsonArray
             ?.firstOrNull()?.jsonObject?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.content
             ?: "I couldn't generate a response. Please try again."
     }
 
-    private fun callGemini(model: String, apiKey: String?, msgs: List<ChatMessage>, systemPrompt: String): String {
-        val base = AIProvider.GEMINI.baseUrl
-        val url  = if (apiKey != null) "$base/models/$model:generateContent?key=$apiKey"
-                   else "$base/models/$model:generateContent"
+    private fun callGemini(baseUrl: String, model: String, apiKey: String?, msgs: List<ChatMessage>, systemPrompt: String): String {
+        val url  = if (apiKey != null) "$baseUrl/models/$model:generateContent?key=$apiKey"
+                   else "$baseUrl/models/$model:generateContent"
         val contents = buildJsonArray {
             msgs.forEach { m ->
                 addJsonObject {
@@ -126,7 +125,7 @@ class ChatService(
             ?: "I couldn't generate a response. Please try again."
     }
 
-    private fun callAnthropic(model: String, apiKey: String, msgs: List<ChatMessage>, systemPrompt: String): String {
+    private fun callAnthropic(baseUrl: String, model: String, apiKey: String, msgs: List<ChatMessage>, systemPrompt: String): String {
         val messages = buildJsonArray {
             msgs.forEach { m ->
                 addJsonObject {
@@ -141,7 +140,7 @@ class ChatService(
             put("system", systemPrompt)
             put("messages", messages)
         }
-        val resp = post("${AIProvider.ANTHROPIC.baseUrl}/messages", body.toString(),
+        val resp = post("$baseUrl/messages", body.toString(),
             mapOf("x-api-key" to apiKey, "anthropic-version" to "2023-06-01"))
         return Json.parseToJsonElement(resp).jsonObject["content"]?.jsonArray
             ?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.content

@@ -3,6 +3,7 @@ package com.hectorta.chiefmunch.services.ai
 import com.hectorta.chiefmunch.data.KeyStore
 import com.hectorta.chiefmunch.data.PreferencesStore
 import com.hectorta.chiefmunch.models.AIProvider
+import com.hectorta.chiefmunch.services.RAGService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -27,7 +28,8 @@ data class FoodAnalysis(
     val sugar: Double? = null,
     val fiber: Double? = null,
     val sodium: Double? = null,
-    val servingSizeGrams: Double? = null
+    val servingSizeGrams: Double? = null,
+    val confidence: Double? = null
 )
 
 // ─────────────────────────────────────────────────────────────
@@ -49,22 +51,29 @@ class FoodAnalysisService(
             .build()
 
         private val FOOD_ANALYSIS_PROMPT = """
-            Analyze this food image and return ONLY a JSON object (no markdown, no explanation):
+            Analyze this food image. If there are multiple distinct food items in the image, identify and estimate nutrients for each item separately.
+            Return ONLY a JSON object with an "items" array (no markdown, no explanation):
             {
-              "name": "Food name",
-              "calories": 350,
-              "protein": 25.0,
-              "carbs": 40.0,
-              "fat": 8.0,
-              "emoji": "🍱",
-              "sugar": 5.0,
-              "fiber": 3.0,
-              "sodium": 450.0,
-              "serving_size_grams": 280.0
+              "items": [
+                {
+                  "name": "Food item name",
+                  "calories": 350,
+                  "protein": 25.0,
+                  "carbs": 40.0,
+                  "fat": 8.0,
+                  "emoji": "🍱",
+                  "sugar": 5.0,
+                  "fiber": 3.0,
+                  "sodium": 450.0,
+                  "serving_size_grams": 280.0,
+                  "confidence": 0.95
+                }
+              ]
             }
             Rules:
             - calories is an integer; all other numbers are floats
-            - Estimate for the full visible portion shown
+            - confidence must be a float between 0.0 and 1.0 representing your estimate's confidence level based on image clarity and item identifiability
+            - Estimate for the full visible portion of each item shown
             - emoji must be a single food-related emoji
             - Return null for fields you cannot estimate
         """.trimIndent()
@@ -72,20 +81,28 @@ class FoodAnalysisService(
         private val TEXT_ANALYSIS_PROMPT_TEMPLATE = { text: String ->
             """
             The user described this food/meal: "$text"
-            Return ONLY a JSON object (no markdown, no explanation):
+            Identify and estimate nutrients for each distinct food item separately.
+            Return ONLY a JSON object with an "items" array (no markdown, no explanation):
             {
-              "name": "Food name",
-              "calories": 350,
-              "protein": 25.0,
-              "carbs": 40.0,
-              "fat": 8.0,
-              "emoji": "🍱",
-              "sugar": 5.0,
-              "fiber": 3.0,
-              "sodium": 450.0,
-              "serving_size_grams": 280.0
+              "items": [
+                {
+                  "name": "Food item name",
+                  "calories": 350,
+                  "protein": 25.0,
+                  "carbs": 40.0,
+                  "fat": 8.0,
+                  "emoji": "🍱",
+                  "sugar": 5.0,
+                  "fiber": 3.0,
+                  "sodium": 450.0,
+                  "serving_size_grams": 280.0,
+                  "confidence": 0.95
+                }
+              ]
             }
-            Estimate for a typical single serving. All macros in grams.
+            Rules:
+            - confidence must be a float between 0.0 and 1.0 representing your estimate's confidence level based on details provided
+            - Estimate for a typical single serving of each item. All macros in grams.
             """.trimIndent()
         }
 
@@ -97,20 +114,26 @@ class FoodAnalysisService(
             Number of portions (servings) this batch makes: $portions
 
             Calculate the TOTAL macros for the whole batch first, then divide by $portions to get per-serving macros.
-            Return ONLY a JSON object for ONE portion (no markdown, no explanation):
+            Return ONLY a JSON object with a single portion wrapped in the "items" array (no markdown, no explanation):
             {
-              "name": "Recipe name (e.g. Homemade Chili)",
-              "calories": 420,
-              "protein": 35.0,
-              "carbs": 42.0,
-              "fat": 12.0,
-              "emoji": "🍲",
-              "sugar": 6.0,
-              "fiber": 8.0,
-              "sodium": 820.0,
-              "serving_size_grams": 320.0
+              "items": [
+                {
+                  "name": "Recipe name (e.g. Homemade Chili)",
+                  "calories": 420,
+                  "protein": 35.0,
+                  "carbs": 42.0,
+                  "fat": 12.0,
+                  "emoji": "🍲",
+                  "sugar": 6.0,
+                  "fiber": 8.0,
+                  "sodium": 820.0,
+                  "serving_size_grams": 320.0,
+                  "confidence": 0.95
+                }
+              ]
             }
             All values are for 1/$portions of the entire batch.
+            confidence must be a float between 0.0 and 1.0 representing confidence.
             """.trimIndent()
         }
 
@@ -118,52 +141,86 @@ class FoodAnalysisService(
         private val RESTAURANT_CONTEXT_PROMPT = { restaurantName: String ->
             """
             This food photo was taken at or ordered from: $restaurantName
-            Using your knowledge of $restaurantName's menu, refine the nutritional estimate.
-            Cross-reference visible food with likely menu items at $restaurantName.
-            Return ONLY a refined JSON object (no markdown, no explanation):
+            Using your knowledge of $restaurantName's menu, refine the nutritional estimates for each item.
+            Cross-reference visible food items with likely menu items at $restaurantName.
+            Return ONLY a refined JSON object with an "items" array (no markdown, no explanation):
             {
-              "name": "Specific menu item name at $restaurantName",
-              "calories": 680,
-              "protein": 38.0,
-              "carbs": 72.0,
-              "fat": 22.0,
-              "emoji": "🌯",
-              "sugar": 8.0,
-              "fiber": 5.0,
-              "sodium": 1240.0,
-              "serving_size_grams": 450.0
+              "items": [
+                {
+                  "name": "Specific menu item name at $restaurantName",
+                  "calories": 680,
+                  "protein": 38.0,
+                  "carbs": 72.0,
+                  "fat": 22.0,
+                  "emoji": "🌯",
+                  "sugar": 8.0,
+                  "fiber": 5.0,
+                  "sodium": 1240.0,
+                  "serving_size_grams": 450.0,
+                  "confidence": 0.95
+                }
+              ]
             }
             Prefer official nutritional data for $restaurantName when known.
+            confidence must be a float between 0.0 and 1.0 representing confidence.
             """.trimIndent()
         }
     }
 
     // ── Public API ─────────────────────────────────────────────────────
 
-    suspend fun analyzeImage(imageBytes: ByteArray, widthCm: Double? = null, heightCm: Double? = null): FoodAnalysis {
-        val prompt = if (widthCm != null && heightCm != null) {
+    internal suspend fun callProviderInternal(prompt: String, imageBytes: ByteArray?): String {
+        return callProvider(prompt, imageBytes)
+    }
+
+    suspend fun analyzeImage(
+        imageBytes: ByteArray,
+        widthCm: Double? = null,
+        heightCm: Double? = null,
+        onProgress: (String) -> Unit = {}
+    ): List<FoodAnalysis> {
+        // Step 1: identify food names present in the photo
+        onProgress("Identifying items...")
+        val identifiedFoods = RAGService.identifyImageFoods(imageBytes, this)
+        
+        onProgress("Querying databases...")
+        val ragContext = if (identifiedFoods.isNotEmpty()) {
+            val combinedQuery = identifiedFoods.joinToString(", ")
+            RAGService.performRag(combinedQuery, prefs, keyStore, this)
+        } else {
+            ""
+        }
+
+        val basePrompt = if (widthCm != null && heightCm != null) {
             FOOD_ANALYSIS_PROMPT + "\n\nBased on reference object calibration, the main food item has approximate physical dimensions of: %.1f cm (width/longest side) x %.1f cm (height/shortest side). Use these dimensions to calibrate the volume, portion weight (in grams), and macro count of the food shown."
                 .format(widthCm, heightCm)
         } else {
             FOOD_ANALYSIS_PROMPT
         }
+        
+        val prompt = basePrompt + ragContext
+        onProgress("Estimating macros...")
         val raw = callProvider(prompt, imageBytes)
         return parseAnalysis(raw)
     }
 
-    suspend fun analyzeText(description: String): FoodAnalysis {
-        val raw = callProvider(TEXT_ANALYSIS_PROMPT_TEMPLATE(description), null)
+    suspend fun analyzeText(description: String, onProgress: (String) -> Unit = {}): List<FoodAnalysis> {
+        onProgress("Querying databases...")
+        val ragContext = RAGService.performRag(description, prefs, keyStore, this)
+        
+        onProgress("Estimating macros...")
+        val raw = callProvider(TEXT_ANALYSIS_PROMPT_TEMPLATE(description) + ragContext, null)
         return parseAnalysis(raw)
     }
 
     /** Feature 6: Batch recipe splitter — returns macros per 1/[portions] of the batch. */
-    suspend fun analyzeRecipe(ingredients: String, portions: Int): FoodAnalysis {
+    suspend fun analyzeRecipe(ingredients: String, portions: Int): List<FoodAnalysis> {
         val raw = callProvider(RECIPE_SPLIT_PROMPT(ingredients, portions.coerceAtLeast(1)), null)
         return parseAnalysis(raw)
     }
 
     /** Feature 2: Re-analyse a food image with restaurant context for higher accuracy. */
-    suspend fun analyzeImageWithContext(imageBytes: ByteArray, restaurantName: String): FoodAnalysis {
+    suspend fun analyzeImageWithContext(imageBytes: ByteArray, restaurantName: String): List<FoodAnalysis> {
         val combinedPrompt = FOOD_ANALYSIS_PROMPT + "\n\n" + RESTAURANT_CONTEXT_PROMPT(restaurantName)
         val raw = callProvider(combinedPrompt, imageBytes)
         return parseAnalysis(raw)
@@ -177,23 +234,22 @@ class FoodAnalysisService(
             AIProvider.valueOf(providerName.uppercase().replace(" ", "_").replace("-", "_"))
         }.getOrDefault(AIProvider.GEMINI)
         val model        = prefs.selectedAIModel.first() ?: provider.models.firstOrNull() ?: "gemini-2.5-flash"
-        val apiKey       = keyStore.apiKey(provider)
+        val (baseUrl, apiKey) = keyStore.resolveBaseUrlAndKey(provider)
 
         return when (provider) {
-            AIProvider.GEMINI       -> callGemini(model, apiKey, prompt, imageBytes)
-            AIProvider.ANTHROPIC    -> callAnthropic(model, apiKey ?: error("No Anthropic key"), prompt, imageBytes)
-            else                    -> callOpenAICompatible(provider, model, apiKey, prompt, imageBytes)
+            AIProvider.GEMINI       -> callGemini(baseUrl, model, apiKey, prompt, imageBytes)
+            AIProvider.ANTHROPIC    -> callAnthropic(baseUrl, model, apiKey ?: error("No Anthropic key"), prompt, imageBytes)
+            else                    -> callOpenAICompatible(baseUrl, provider, model, apiKey, prompt, imageBytes)
         }
     }
 
     // ── Gemini ─────────────────────────────────────────────────────────
 
-    private suspend fun callGemini(model: String, apiKey: String?, prompt: String, imageBytes: ByteArray?): String {
-        val base = AIProvider.GEMINI.baseUrl
-        val url  = if (apiKey != null)
-            "$base/models/$model:generateContent?key=$apiKey"
+    private suspend fun callGemini(baseUrl: String, model: String, apiKey: String?, prompt: String, imageBytes: ByteArray?): String {
+        val url = if (apiKey != null)
+            "$baseUrl/models/$model:generateContent?key=$apiKey"
         else
-            "$base/models/$model:generateContent"         // for proxy usage
+            "$baseUrl/models/$model:generateContent"         // for proxy usage
 
         val parts = buildJsonArray {
             addJsonObject { put("text", prompt) }
@@ -209,32 +265,50 @@ class FoodAnalysisService(
 
         val body = buildJsonObject {
             putJsonArray("contents") {
-                addJsonObject { put("parts", parts) }
+                addJsonObject { putJsonArray("parts") { addAll(parts) } }
             }
             putJsonObject("generationConfig") {
                 put("temperature", 0.1)
-                put("maxOutputTokens", 1024)
+                // Increased to handle multi-food analysis + RAG context without truncation
+                put("maxOutputTokens", 4096)
+                // NOTE: Do NOT set responseMimeType="application/json" for multimodal (image) requests.
+                // Gemini rejects it for vision inputs — the prompt already instructs JSON-only output.
             }
         }
 
         val resp = post(url, body.toString(), emptyMap())
-        val element = Json.parseToJsonElement(resp).jsonObject
+        android.util.Log.d("FoodAnalysisService", "Gemini raw response: ${resp.take(500)}")
+        val element = try {
+            Json.parseToJsonElement(resp).jsonObject
+        } catch (e: Exception) {
+            android.util.Log.e("FoodAnalysisService", "Failed to parse Gemini response as JSON: $resp")
+            error("Gemini response was not valid JSON: ${e.message}")
+        }
+
+        // Check for API-level errors (e.g. invalid key, quota exceeded)
+        element["error"]?.jsonObject?.let { err ->
+            val msg = err["message"]?.jsonPrimitive?.content ?: "Unknown Gemini API error"
+            val code = err["code"]?.jsonPrimitive?.intOrNull ?: 0
+            android.util.Log.e("FoodAnalysisService", "Gemini API error $code: $msg")
+            error("Gemini API error ($code): $msg")
+        }
+
         return element["candidates"]?.jsonArray
             ?.firstOrNull()?.jsonObject
             ?.get("content")?.jsonObject
             ?.get("parts")?.jsonArray
             ?.firstOrNull()?.jsonObject
             ?.get("text")?.jsonPrimitive?.content
-            ?: error("Gemini returned unexpected structure")
+            ?: error("Gemini returned unexpected structure: $resp")
     }
 
     // ── OpenAI-compatible ──────────────────────────────────────────────
 
     private suspend fun callOpenAICompatible(
-        provider: AIProvider, model: String, apiKey: String?,
+        baseUrl: String, provider: AIProvider, model: String, apiKey: String?,
         prompt: String, imageBytes: ByteArray?
     ): String {
-        val url = "${provider.baseUrl}/chat/completions"
+        val url = "$baseUrl/chat/completions"
         val content = buildJsonArray {
             addJsonObject { put("type", "text"); put("text", prompt) }
             if (imageBytes != null) {
@@ -262,8 +336,8 @@ class FoodAnalysisService(
 
     // ── Anthropic ──────────────────────────────────────────────────────
 
-    private suspend fun callAnthropic(model: String, apiKey: String, prompt: String, imageBytes: ByteArray?): String {
-        val url = "${AIProvider.ANTHROPIC.baseUrl}/messages"
+    private suspend fun callAnthropic(baseUrl: String, model: String, apiKey: String, prompt: String, imageBytes: ByteArray?): String {
+        val url = "$baseUrl/messages"
         val content = buildJsonArray {
             if (imageBytes != null) {
                 val b64 = android.util.Base64.encodeToString(imageBytes, android.util.Base64.NO_WRAP)
@@ -310,7 +384,7 @@ class FoodAnalysisService(
 
     // ── JSON parsing ──────────────────────────────────────────────────
 
-    private fun parseAnalysis(raw: String): FoodAnalysis {
+    private fun parseAnalysis(raw: String): List<FoodAnalysis> {
         val clean = raw
             .replace(Regex("```json\\s*"), "")
             .replace(Regex("```\\s*"), "")
@@ -318,18 +392,77 @@ class FoodAnalysisService(
             // Strip trailing commas before } or ] — Gemini sometimes emits them
             // and kotlinx.serialization 1.7.x doesn't support allowTrailingCommas
             .replace(Regex(",\\s*([}\\]])"), "$1")
-        val obj = Json { ignoreUnknownKeys = true }.parseToJsonElement(clean).jsonObject
-        return FoodAnalysis(
-            name             = obj["name"]?.jsonPrimitive?.content ?: "Unknown Food",
-            calories         = obj["calories"]?.jsonPrimitive?.intOrNull ?: 0,
-            protein          = obj["protein"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
-            carbs            = obj["carbs"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
-            fat              = obj["fat"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
-            emoji            = obj["emoji"]?.jsonPrimitive?.contentOrNull,
-            sugar            = obj["sugar"]?.jsonPrimitive?.doubleOrNull,
-            fiber            = obj["fiber"]?.jsonPrimitive?.doubleOrNull,
-            sodium           = obj["sodium"]?.jsonPrimitive?.doubleOrNull,
-            servingSizeGrams = obj["serving_size_grams"]?.jsonPrimitive?.doubleOrNull
-        )
+        
+        try {
+            val root = Json { ignoreUnknownKeys = true }.parseToJsonElement(clean).jsonObject
+            val itemsArray = root["items"]?.jsonArray ?: error("No items array found")
+            return itemsArray.map { element ->
+                val obj = element.jsonObject
+                FoodAnalysis(
+                    name             = obj["name"]?.jsonPrimitive?.content ?: "Unknown Food",
+                    calories         = obj["calories"]?.jsonPrimitive?.intOrNull ?: 0,
+                    protein          = obj["protein"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
+                    carbs            = obj["carbs"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
+                    fat              = obj["fat"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
+                    emoji            = obj["emoji"]?.jsonPrimitive?.contentOrNull,
+                    sugar            = obj["sugar"]?.jsonPrimitive?.doubleOrNull,
+                    fiber            = obj["fiber"]?.jsonPrimitive?.doubleOrNull,
+                    sodium           = obj["sodium"]?.jsonPrimitive?.doubleOrNull,
+                    servingSizeGrams = obj["serving_size_grams"]?.jsonPrimitive?.doubleOrNull,
+                    confidence       = obj["confidence"]?.jsonPrimitive?.doubleOrNull
+                )
+            }
+        } catch (e: Exception) {
+            // Regex-based fallback parser for malformed or truncated JSON!
+            android.util.Log.w("FoodAnalysisService", "Standard JSON parsing failed, trying regex fallback: ${e.message}")
+            
+            val list = mutableListOf<FoodAnalysis>()
+            // Find content inside { }
+            val itemRegex = Regex("\\{[^}]*\\}")
+            val matches = itemRegex.findAll(clean)
+            for (match in matches) {
+                val block = match.value
+                val name = Regex("\"name\"\\s*:\\s*\"([^\"]*)\"").find(block)?.groupValues?.get(1)
+                if (name == null || name.lowercase() == "food item name") continue // skip example templates
+                
+                val calories = Regex("\"calories\"\\s*:\\s*(\\d+)").find(block)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                val protein = Regex("\"protein\"\\s*:\\s*([\\d.]+)").find(block)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+                val carbs = Regex("\"carbs\"\\s*:\\s*([\\d.]+)").find(block)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+                val fat = Regex("\"fat\"\\s*:\\s*([\\d.]+)").find(block)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+                val emoji = Regex("\"emoji\"\\s*:\\s*\"([^\"]*)\"").find(block)?.groupValues?.get(1)
+                val sugar = Regex("\"sugar\"\\s*:\\s*([\\d.]+)").find(block)?.groupValues?.get(1)?.toDoubleOrNull()
+                val fiber = Regex("\"fiber\"\\s*:\\s*([\\d.]+)").find(block)?.groupValues?.get(1)?.toDoubleOrNull()
+                val sodium = Regex("\"sodium\"\\s*:\\s*([\\d.]+)").find(block)?.groupValues?.get(1)?.toDoubleOrNull()
+                val servingSize = Regex("\"serving_size_grams\"\\s*:\\s*([\\d.]+)").find(block)?.groupValues?.get(1)?.toDoubleOrNull()
+                val confidence = Regex("\"confidence\"\\s*:\\s*([\\d.]+)").find(block)?.groupValues?.get(1)?.toDoubleOrNull()
+                
+                list.add(
+                    FoodAnalysis(
+                        name             = name,
+                        calories         = calories,
+                        protein          = protein,
+                        carbs            = carbs,
+                        fat              = fat,
+                        emoji            = emoji,
+                        sugar            = sugar,
+                        fiber            = fiber,
+                        sodium           = sodium,
+                        servingSizeGrams = servingSize,
+                        confidence       = confidence
+                    )
+                )
+            }
+            if (list.isNotEmpty()) return list
+            // Fallback: return a single unknown food to prevent crash
+            return listOf(
+                FoodAnalysis(
+                    name = "Unknown Food",
+                    calories = 0,
+                    protein = 0.0,
+                    carbs = 0.0,
+                    fat = 0.0
+                )
+            )
+        }
     }
 }
