@@ -94,6 +94,7 @@ struct FoodEntry: Codable, Identifiable, Hashable {
     var servingUnitOptions: [ServingUnitOption] = []
     var selectedServingUnit: String?
     var selectedServingQuantity: Double?
+    var confidence: Double?
 
     var favoriteKey: String { "\(name.lowercased())|\(calories)" }
 

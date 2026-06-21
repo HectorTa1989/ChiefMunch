@@ -53,6 +53,7 @@ struct ContentView: View {
     @Environment(StoreManager.self) private var storeManager
     @Environment(HealthKitManager.self) private var healthKit
     @Environment(NotificationManager.self) private var notifManager
+    @Environment(WaterStore.self) private var waterStore
 
     @State private var selectedTab: Tab = .home
     @AppStorage(AppThemeColor.storageKey) private var themeColorRaw = AppThemeColor.defaultColor.rawValue
@@ -65,6 +66,8 @@ struct ContentView: View {
                     .environment(foodStore)
                     .environment(profileStore)
                     .environment(storeManager)
+                    .environment(weightStore)
+                    .environment(waterStore)
 
                 ProgressInsightsView()
                     .tag(Tab.progress)
