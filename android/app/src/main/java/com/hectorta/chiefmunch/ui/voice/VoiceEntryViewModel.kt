@@ -21,7 +21,7 @@ data class VoiceEntryUiState(
     val transcript: String = "",
     val isListening: Boolean = false,
     val isAnalyzing: Boolean = false,
-    val result: FoodEntry? = null,
+    val results: List<FoodEntry> = emptyList(),
     val error: String? = null,
     // Feature 6 — Recipe Splitter
     val mode: VoiceMode = VoiceMode.SINGLE_FOOD,
@@ -39,7 +39,7 @@ class VoiceEntryViewModel(private val container: AppContainer) : ViewModel() {
     private var lastTranscript = ""
 
     fun setMode(mode: VoiceMode) {
-        _uiState.update { it.copy(mode = mode, result = null, error = null, transcript = "") }
+        _uiState.update { it.copy(mode = mode, results = emptyList(), error = null, transcript = "") }
     }
 
     fun setPortions(portions: Int) {
@@ -51,7 +51,7 @@ class VoiceEntryViewModel(private val container: AppContainer) : ViewModel() {
             _uiState.update { it.copy(error = "Speech recognition not available") }
             return
         }
-        _uiState.update { it.copy(isListening = true, error = null, result = null, transcript = "") }
+        _uiState.update { it.copy(isListening = true, error = null, results = emptyList(), transcript = "") }
         viewModelScope.launch {
             container.speechService.recognise(context).collect { text ->
                 if (text.isNotBlank()) {
@@ -73,40 +73,35 @@ class VoiceEntryViewModel(private val container: AppContainer) : ViewModel() {
         _uiState.update { it.copy(isAnalyzing = true, error = null) }
         viewModelScope.launch {
             try {
-                val analysis = when (_uiState.value.mode) {
+                val analysisList = when (_uiState.value.mode) {
                     VoiceMode.SINGLE_FOOD  -> container.foodAnalysis.analyzeText(text)
                     VoiceMode.BATCH_RECIPE -> container.foodAnalysis.analyzeRecipe(text, _uiState.value.portions)
                 }
-                val entry = FoodEntry(
-                    name             = analysis.name,
-                    calories         = analysis.calories,
-                    protein          = analysis.protein,
-                    carbs            = analysis.carbs,
-                    fat              = analysis.fat,
-                    emoji            = analysis.emoji,
-                    sugar            = analysis.sugar,
-                    fiber            = analysis.fiber,
-                    sodium           = analysis.sodium,
-                    servingSizeGrams = analysis.servingSizeGrams,
-                    source           = FoodSource.TEXT_INPUT,
-                    mealType         = MealType.currentMeal
-                )
-                _uiState.update { it.copy(isAnalyzing = false, result = entry) }
+                val entries = analysisList.map { analysis ->
+                    FoodEntry(
+                        name             = analysis.name,
+                        calories         = analysis.calories,
+                        protein          = analysis.protein,
+                        carbs            = analysis.carbs,
+                        fat              = analysis.fat,
+                        emoji            = analysis.emoji,
+                        sugar            = analysis.sugar,
+                        fiber            = analysis.fiber,
+                        sodium           = analysis.sodium,
+                        servingSizeGrams = analysis.servingSizeGrams,
+                        source           = FoodSource.TEXT_INPUT,
+                        mealType         = MealType.currentMeal
+                    )
+                }
+                _uiState.update { it.copy(isAnalyzing = false, results = entries) }
             } catch (e: Exception) {
                 _uiState.update { it.copy(isAnalyzing = false, error = e.message ?: "Analysis failed") }
             }
         }
     }
 
-    suspend fun saveResult() {
-        uiState.value.result?.let { entry ->
-            container.foodRepository.addEntry(entry)
-            _toastEvent.emit("${entry.name} added")
-        }
-    }
-
     fun retry() {
-        _uiState.update { it.copy(result = null, error = null) }
+        _uiState.update { it.copy(results = emptyList(), error = null) }
         if (lastTranscript.isNotBlank()) {
             analyze(lastTranscript)
         }
