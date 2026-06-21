@@ -46,6 +46,7 @@ fun HomeScreen(container: AppContainer, nav: NavController) {
     }
     val uiState by vm.uiState.collectAsState()
     var showLogSheet by remember { mutableStateOf(false) }
+    var showWeightSliderDialog by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -124,6 +125,194 @@ fun HomeScreen(container: AppContainer, nav: NavController) {
                 )
             }
 
+            item { Spacer(Modifier.height(14.dp)) }
+
+            // ── Feature: Quick Track Row (Water and Weight)
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Water card
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = BgSurface),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .border(1.dp, BgOverlay, RoundedCornerShape(16.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Start,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LocalDrink,
+                                    contentDescription = null,
+                                    tint = CyanAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "Water Intake",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextSecondary
+                                    )
+                                )
+                            }
+
+                            // Glass progression drawing
+                            val waterGoal = 2000
+                            val waterPct = (uiState.waterIntakeMl.toFloat() / waterGoal).coerceIn(0f, 1f)
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 60.dp, height = 70.dp)
+                                    .drawBehind {
+                                        // Draw a simple glass outline
+                                        val glassPath = Path().apply {
+                                            moveTo(10f, 10f)
+                                            lineTo(15f, size.height - 10f)
+                                            lineTo(size.width - 15f, size.height - 10f)
+                                            lineTo(size.width - 10f, 10f)
+                                        }
+                                        drawPath(
+                                            path = glassPath,
+                                            color = BgOverlay,
+                                            style = Stroke(width = 4f, cap = StrokeCap.Round)
+                                        )
+
+                                        // Draw the water level
+                                        if (waterPct > 0f) {
+                                            val waterHeight = (size.height - 20f) * waterPct
+                                            val waterY = size.height - 10f - waterHeight
+                                            val leftX = 15f - (5f * waterPct)
+                                            val rightX = size.width - 15f + (5f * waterPct)
+
+                                            val waterPath = Path().apply {
+                                                moveTo(leftX, waterY)
+                                                lineTo(15f, size.height - 10f)
+                                                lineTo(size.width - 15f, size.height - 10f)
+                                                lineTo(rightX, waterY)
+                                                close()
+                                            }
+                                            drawPath(
+                                                path = waterPath,
+                                                color = CyanAccent.copy(alpha = 0.6f)
+                                            )
+                                        }
+                                    }
+                            )
+
+                            Text(
+                                text = "${uiState.waterIntakeMl} ml",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = TextPrimary
+                                )
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Button(
+                                    onClick = { vm.logWater(250) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = CyanAccentBg,
+                                        contentColor = CyanAccent
+                                    ),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 4.dp),
+                                    modifier = Modifier.weight(1f).height(32.dp)
+                                ) {
+                                    Text("+250", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                }
+                                Button(
+                                    onClick = { vm.logWater(500) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = CyanAccentBg,
+                                        contentColor = CyanAccent
+                                    ),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 4.dp),
+                                    modifier = Modifier.weight(1f).height(32.dp)
+                                ) {
+                                    Text("+500", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                }
+                            }
+                        }
+                    }
+
+                    // Weight card
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = BgSurface),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .border(1.dp, BgOverlay, RoundedCornerShape(16.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Start,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MonitorWeight,
+                                    contentDescription = null,
+                                    tint = CyanAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "Weight Log",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextSecondary
+                                    )
+                                )
+                            }
+
+                            Spacer(Modifier.height(4.dp))
+                            val weightVal = uiState.weightLogKg
+                            Text(
+                                text = if (weightVal != null) "%.1f kg".format(weightVal) else "No weight",
+                                style = MaterialTheme.typography.displaySmall.copy(
+                                    fontWeight = FontWeight.Black,
+                                    color = TextPrimary,
+                                    fontSize = 24.sp
+                                )
+                            )
+                            Spacer(Modifier.height(4.dp))
+
+                            Button(
+                                onClick = { showWeightSliderDialog = true },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = CyanAccent,
+                                    contentColor = BgBase
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().height(36.dp)
+                            ) {
+                                Text("Record Weight", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold))
+                            }
+                        }
+                    }
+                }
+            }
+
             item { Spacer(Modifier.height(20.dp)) }
 
             // ── Meal sections
@@ -165,6 +354,17 @@ fun HomeScreen(container: AppContainer, nav: NavController) {
                 onVoice     = { showLogSheet = false; nav.navigate("voice_entry") },
                 onManual    = { showLogSheet = false; nav.navigate("food_search") },
                 onRecent    = { showLogSheet = false; nav.navigate("recent_meals") }
+            )
+        }
+
+        if (showWeightSliderDialog) {
+            WeightSliderDialog(
+                currentWeight = uiState.weightLogKg,
+                onSave = { kg ->
+                    vm.logWeight(kg)
+                    showWeightSliderDialog = false
+                },
+                onDismiss = { showWeightSliderDialog = false }
             )
         }
     }
@@ -692,4 +892,68 @@ fun HealthInsightBanner(
             )
         }
     }
+}
+
+@Composable
+fun WeightSliderDialog(
+    currentWeight: Double?,
+    onSave: (Double) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val initialWeight = currentWeight ?: 70.0
+    var weightState by remember { mutableStateOf(initialWeight.toFloat()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = BgSurface,
+        title = {
+            Text(
+                text = "Log Weight",
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        text = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Text(
+                    text = "%.1f kg".format(weightState),
+                    style = MaterialTheme.typography.displaySmall.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        color = CyanAccent
+                    )
+                )
+                Slider(
+                    value = weightState,
+                    onValueChange = { weightState = it },
+                    valueRange = (initialWeight.toFloat() - 15f).coerceAtLeast(30f)..(initialWeight.toFloat() + 15f),
+                    colors = SliderDefaults.colors(
+                        thumbColor = CyanAccent,
+                        activeTrackColor = CyanAccent,
+                        inactiveTrackColor = BgSurface3
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(weightState.toDouble()) },
+                colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = BgBase),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Save", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = TextMuted)
+            }
+        }
+    )
 }

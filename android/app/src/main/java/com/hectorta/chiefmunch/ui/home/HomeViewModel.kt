@@ -61,7 +61,9 @@ data class HomeUiState(
     val healthInsight: HealthInsight? = null,
     val healthInsightDismissed: Boolean = false,
     // Feature 2 — location context saved for camera screen
-    val nearbyRestaurant: String? = null
+    val nearbyRestaurant: String? = null,
+    val waterIntakeMl: Int = 0,
+    val weightLogKg: Double? = null
 ) {
     val totalCalories: Int   get() = todayEntries.sumOf { it.calories }
     val totalProtein:  Int   get() = todayEntries.sumOf { it.protein }.toInt()
@@ -107,8 +109,21 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             container.foodRepository.entries,
             container.foodRepository.favoriteKeys,
             _selectedDate,
-            container.prefs.weeklyRollingEnabled
-        ) { profile, entries, favKeys, day, weeklyRollingEnabled ->
+            container.prefs.weeklyRollingEnabled,
+            container.prefs.waterLogs,
+            container.weightRepository.latest
+        ) { array ->
+            val profile = array[0] as UserProfile?
+            @Suppress("UNCHECKED_CAST")
+            val entries = array[1] as List<FoodEntry>
+            @Suppress("UNCHECKED_CAST")
+            val favKeys = array[2] as Set<String>
+            val day = array[3] as LocalDate
+            val weeklyRollingEnabled = array[4] as Boolean
+            @Suppress("UNCHECKED_CAST")
+            val waterLogsMap = array[5] as Map<String, Int>
+            val latestWeight = array[6] as com.hectorta.chiefmunch.models.WeightEntry?
+
             val zone = ZoneId.systemDefault()
             val today = LocalDate.now()
             val dayEntries = entries
@@ -140,12 +155,18 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                 )
             } else WeeklyRollingState()
 
+            val dayStr = day.toString()
+            val waterIntake = waterLogsMap[dayStr] ?: 0
+            val weightKg = latestWeight?.weightKg
+
             _uiState.value.copy(
                 selectedDate = day,
                 profile      = profile,
                 todayEntries = dayEntries,
                 favoriteKeys = favKeys,
-                weeklyRolling = weeklyRolling
+                weeklyRolling = weeklyRolling,
+                waterIntakeMl = waterIntake,
+                weightLogKg = weightKg
             )
         }
             .onEach { _uiState.value = it }
@@ -219,6 +240,27 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     fun deleteEntry(entry: FoodEntry) {
         viewModelScope.launch {
             container.foodRepository.delete(entry)
+        }
+    }
+
+    fun logWater(ml: Int) {
+        viewModelScope.launch {
+            val dateStr = _selectedDate.value.toString()
+            val currentLogs = container.prefs.waterLogs.first().toMutableMap()
+            val currentVal = currentLogs[dateStr] ?: 0
+            currentLogs[dateStr] = (currentVal + ml).coerceAtLeast(0)
+            container.prefs.setWaterLogs(currentLogs)
+        }
+    }
+
+    fun logWeight(kg: Double) {
+        viewModelScope.launch {
+            container.weightRepository.addEntry(
+                com.hectorta.chiefmunch.models.WeightEntry(
+                    weightKg = kg,
+                    date = java.time.Instant.now()
+                )
+            )
         }
     }
 }

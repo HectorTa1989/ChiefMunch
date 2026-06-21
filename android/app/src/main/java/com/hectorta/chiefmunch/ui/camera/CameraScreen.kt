@@ -50,6 +50,13 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.Executors
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.camera.core.ImageAnalysis
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.common.InputImage
+import com.hectorta.chiefmunch.services.OpenFoodFactsService
 
 // ─────────────────────────────────────────────────────────────
 // AI Photo Scanner — CameraX capture → FoodAnalysisService
@@ -65,7 +72,8 @@ fun CameraScreen(
     val scope = rememberCoroutineScope()
 
     var isAnalyzing by remember { mutableStateOf(false) }
-    var analyzedEntry by remember { mutableStateOf<FoodEntry?>(null) }
+    var analysisProgressText by remember { mutableStateOf("Analyzing...") }
+    var analyzedEntries by remember { mutableStateOf<List<FoodEntry>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
 
     // Feature 2: Location context refinement
@@ -76,6 +84,11 @@ fun CameraScreen(
     // Feature 1: AR Portion Sizing reference mode
     var isReferenceMode by remember { mutableStateOf(false) }
     var calibratedDimensions by remember { mutableStateOf<com.hectorta.chiefmunch.services.FoodDimensions?>(null) }
+
+    // Barcode Unified Scanner States
+    var scannedBarcodeEntry by remember { mutableStateOf<FoodEntry?>(null) }
+    var isBarcodeLoading by remember { mutableStateOf(false) }
+    var hasScannedBarcode by remember { mutableStateOf(false) }
 
     var locationPermissionGranted by remember {
         mutableStateOf(
@@ -91,8 +104,8 @@ fun CameraScreen(
     }
 
     // Attempt to auto-detect nearby restaurant when sheet is shown
-    LaunchedEffect(analyzedEntry) {
-        if (analyzedEntry != null && locationPermissionGranted) {
+    LaunchedEffect(analyzedEntries) {
+        if (analyzedEntries.isNotEmpty() && locationPermissionGranted) {
             nearbyRestaurant = container.locationContext.detectNearbyRestaurant()?.name
         }
     }
@@ -112,12 +125,13 @@ fun CameraScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize().background(AppColors.AppBg)) {
-        if (hasPermission && analyzedEntry == null) {
+        if (hasPermission && analyzedEntries.isEmpty()) {
             CameraPreviewWithCapture(
                 lifecycleOwner = lifecycleOwner,
                 onCapture = { file ->
                     scope.launch {
                         isAnalyzing = true
+                        analysisProgressText = "Starting..."
                         error = null
                         try {
                             // Resize + compress on IO thread to keep API payload small
@@ -154,25 +168,31 @@ fun CameraScreen(
 
                             capturedImageBytes = compressedBytes
                             calibratedDimensions = dimensions
-                            val analysis = container.foodAnalysis.analyzeImage(
-                                compressedBytes,
-                                dimensions?.widthCm,
-                                dimensions?.heightCm
+                            val analysisList = container.foodAnalysis.analyzeImage(
+                                imageBytes = compressedBytes,
+                                widthCm = dimensions?.widthCm,
+                                heightCm = dimensions?.heightCm,
+                                onProgress = { progressText ->
+                                    analysisProgressText = progressText
+                                }
                             )
-                            analyzedEntry = FoodEntry(
-                                name = analysis.name,
-                                calories = analysis.calories,
-                                protein = analysis.protein,
-                                carbs = analysis.carbs,
-                                fat = analysis.fat,
-                                emoji = analysis.emoji,
-                                sugar = analysis.sugar,
-                                fiber = analysis.fiber,
-                                sodium = analysis.sodium,
-                                servingSizeGrams = analysis.servingSizeGrams,
-                                source = com.hectorta.chiefmunch.models.FoodSource.SNAP_FOOD,
-                                mealType = com.hectorta.chiefmunch.models.MealType.currentMeal
-                            )
+                            analyzedEntries = analysisList.map { analysis ->
+                                FoodEntry(
+                                    name = analysis.name,
+                                    calories = analysis.calories,
+                                    protein = analysis.protein,
+                                    carbs = analysis.carbs,
+                                    fat = analysis.fat,
+                                    emoji = analysis.emoji,
+                                    sugar = analysis.sugar,
+                                    fiber = analysis.fiber,
+                                    sodium = analysis.sodium,
+                                    servingSizeGrams = analysis.servingSizeGrams,
+                                    confidence = analysis.confidence,
+                                    source = com.hectorta.chiefmunch.models.FoodSource.SNAP_FOOD,
+                                    mealType = com.hectorta.chiefmunch.models.MealType.currentMeal
+                                )
+                            }
                         } catch (e: java.net.UnknownHostException) {
                             error = "No internet connection"
                         } catch (e: android.os.NetworkOnMainThreadException) {
@@ -183,6 +203,25 @@ fun CameraScreen(
                             error = e.message ?: "Analysis failed — check your API key in Settings"
                         }
                         isAnalyzing = false
+                    }
+                },
+                onBarcode = { barcode ->
+                    if (isAnalyzing || isBarcodeLoading || hasScannedBarcode) return@CameraPreviewWithCapture
+                    hasScannedBarcode = true
+                    scope.launch {
+                        isBarcodeLoading = true
+                        try {
+                            val entry = OpenFoodFactsService.lookup(barcode)
+                            if (entry != null) {
+                                scannedBarcodeEntry = entry
+                            } else {
+                                hasScannedBarcode = false
+                            }
+                        } catch (e: Exception) {
+                            hasScannedBarcode = false
+                        } finally {
+                            isBarcodeLoading = false
+                        }
                     }
                 }
             )
@@ -249,7 +288,13 @@ fun CameraScreen(
                 if (isAnalyzing) {
                     CircularProgressIndicator(color = CyanAccent, modifier = Modifier.align(Alignment.CenterHorizontally))
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text("Analyzing...", color = CyanAccent, modifier = Modifier.align(Alignment.CenterHorizontally))
+                    Text(analysisProgressText, color = CyanAccent, modifier = Modifier.align(Alignment.CenterHorizontally))
+                    Spacer(modifier = Modifier.height(80.dp))
+                }
+                if (isBarcodeLoading) {
+                    CircularProgressIndicator(color = CyanAccent, modifier = Modifier.align(Alignment.CenterHorizontally))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("Looking up barcode...", color = CyanAccent, modifier = Modifier.align(Alignment.CenterHorizontally))
                     Spacer(modifier = Modifier.height(80.dp))
                 }
                 error?.let {
@@ -259,9 +304,10 @@ fun CameraScreen(
             }
         }
 
-        analyzedEntry?.let { entry ->
+        if (analyzedEntries.isNotEmpty()) {
             FoodResultSheet(
-                entry = entry,
+                entries = analyzedEntries,
+                capturedImageBytes = capturedImageBytes,
                 nearbyRestaurant = nearbyRestaurant,
                 isRefining = isRefining,
                 onRefineClick = {
@@ -281,21 +327,24 @@ fun CameraScreen(
                                 if (restaurant != null) {
                                     val bytes = capturedImageBytes
                                     if (bytes != null) {
-                                        val refined = container.foodAnalysis.analyzeImageWithContext(bytes, restaurant.name)
-                                        analyzedEntry = FoodEntry(
-                                            name             = refined.name,
-                                            calories         = refined.calories,
-                                            protein          = refined.protein,
-                                            carbs            = refined.carbs,
-                                            fat              = refined.fat,
-                                            emoji            = refined.emoji,
-                                            sugar            = refined.sugar,
-                                            fiber            = refined.fiber,
-                                            sodium           = refined.sodium,
-                                            servingSizeGrams = refined.servingSizeGrams,
-                                            source           = com.hectorta.chiefmunch.models.FoodSource.SNAP_FOOD,
-                                            mealType         = entry.mealType
-                                        )
+                                        val refinedList = container.foodAnalysis.analyzeImageWithContext(bytes, restaurant.name)
+                                        analyzedEntries = refinedList.map { refined ->
+                                            FoodEntry(
+                                                name             = refined.name,
+                                                calories         = refined.calories,
+                                                protein          = refined.protein,
+                                                carbs            = refined.carbs,
+                                                fat              = refined.fat,
+                                                emoji            = refined.emoji,
+                                                sugar            = refined.sugar,
+                                                fiber            = refined.fiber,
+                                                sodium           = refined.sodium,
+                                                servingSizeGrams = refined.servingSizeGrams,
+                                                confidence       = refined.confidence,
+                                                source           = com.hectorta.chiefmunch.models.FoodSource.SNAP_FOOD,
+                                                mealType         = com.hectorta.chiefmunch.models.MealType.currentMeal
+                                            )
+                                        }
                                     } else {
                                         Toast.makeText(context, "Image data lost — take photo again", Toast.LENGTH_SHORT).show()
                                     }
@@ -311,31 +360,41 @@ fun CameraScreen(
                     }
                 },
                 calibratedDimensions = calibratedDimensions,
-                onLog = { mealType, qty ->
+                onLog = { toLog ->
                     scope.launch {
-                        // Scale macros by quantity before saving
-                        val scaled = entry.copy(
-                            calories        = (entry.calories * qty).toInt(),
-                            protein         = entry.protein * qty,
-                            carbs           = entry.carbs   * qty,
-                            fat             = entry.fat     * qty,
-                            sugar           = entry.sugar?.let  { it * qty },
-                            fiber           = entry.fiber?.let  { it * qty },
-                            sodium          = entry.sodium?.let { it * qty },
-                            servingSizeGrams= entry.servingSizeGrams?.let { it * qty },
-                            mealType        = mealType
-                        )
-                        container.foodRepository.addEntry(scaled)
-                        Toast.makeText(context, "${entry.name} added to ${mealType.displayName}", Toast.LENGTH_SHORT).show()
+                        toLog.forEach { entry ->
+                            container.foodRepository.addEntry(entry)
+                        }
+                        val itemsText = if (toLog.size == 1) "item" else "items"
+                        Toast.makeText(context, "${toLog.size} $itemsText logged successfully", Toast.LENGTH_SHORT).show()
                         onBack()
                     }
                 },
                 onRetake = {
-                    analyzedEntry = null
+                    analyzedEntries = emptyList()
                     capturedImageBytes = null
                     nearbyRestaurant = null
                     calibratedDimensions = null
                     error = null
+                }
+            )
+        }
+
+        scannedBarcodeEntry?.let { entry ->
+            BarcodeResultDialog(
+                entry = entry,
+                onSave = {
+                    scope.launch {
+                        container.foodRepository.addEntry(entry.copy(source = com.hectorta.chiefmunch.models.FoodSource.BARCODE))
+                        Toast.makeText(context, "${entry.name} logged successfully", Toast.LENGTH_SHORT).show()
+                        scannedBarcodeEntry = null
+                        hasScannedBarcode = false
+                        onBack()
+                    }
+                },
+                onDismiss = {
+                    scannedBarcodeEntry = null
+                    hasScannedBarcode = false
                 }
             )
         }
@@ -345,7 +404,8 @@ fun CameraScreen(
 @Composable
 private fun CameraPreviewWithCapture(
     lifecycleOwner: androidx.lifecycle.LifecycleOwner,
-    onCapture: (File) -> Unit
+    onCapture: (File) -> Unit,
+    onBarcode: (String) -> Unit
 ) {
     val context = LocalContext.current
     val executor = remember { Executors.newSingleThreadExecutor() }
@@ -354,24 +414,42 @@ private fun CameraPreviewWithCapture(
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
             .build()
     }
+    val scanner = remember { BarcodeScanning.getClient() }
 
     Box(modifier = Modifier.fillMaxSize()) {
         AndroidView(
             factory = { ctx ->
-                val previewView = PreviewView(ctx)
+                val previewView = PreviewView(ctx).apply {
+                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                }
                 val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                 cameraProviderFuture.addListener({
                     val cameraProvider = cameraProviderFuture.get()
                     val preview = Preview.Builder().build().also {
                         it.setSurfaceProvider(previewView.surfaceProvider)
                     }
+                    val imageAnalysis = ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build()
+                        .also { analysis ->
+                            analysis.setAnalyzer(executor) { imageProxy ->
+                                val mediaImage = imageProxy.image ?: run { imageProxy.close(); return@setAnalyzer }
+                                val image = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
+                                scanner.process(image)
+                                    .addOnSuccessListener { barcodes ->
+                                        barcodes.firstOrNull()?.rawValue?.let { onBarcode(it) }
+                                    }
+                                    .addOnCompleteListener { imageProxy.close() }
+                            }
+                        }
                     try {
                         cameraProvider.unbindAll()
                         cameraProvider.bindToLifecycle(
                             lifecycleOwner,
                             CameraSelector.DEFAULT_BACK_CAMERA,
                             preview,
-                            imageCapture
+                            imageCapture,
+                            imageAnalysis
                         )
                     } catch (_: Exception) {}
                 }, ContextCompat.getMainExecutor(ctx))
@@ -426,24 +504,62 @@ private fun CameraPreviewWithCapture(
 
 @Composable
 private fun FoodResultSheet(
-    entry: FoodEntry,
+    entries: List<FoodEntry>,
+    capturedImageBytes: ByteArray?,
     nearbyRestaurant: String?,
     isRefining: Boolean,
     onRefineClick: () -> Unit,
     calibratedDimensions: com.hectorta.chiefmunch.services.FoodDimensions?,
-    onLog: (mealType: MealType, quantity: Float) -> Unit,
+    onLog: (List<FoodEntry>) -> Unit,
     onRetake: () -> Unit
 ) {
-    var selectedMeal by remember { mutableStateOf(entry.mealType) }
-    var quantity by remember { mutableStateOf(1f) }
+    var selectedMeal by remember { mutableStateOf(MealType.currentMeal) }
 
-    val kcal = (entry.calories * quantity).toInt()
-    val prot = entry.protein * quantity
-    val carb = entry.carbs   * quantity
-    val fat  = entry.fat     * quantity
+    // Track states of items
+    val checkedMap = remember(entries) {
+        mutableStateMapOf<String, Boolean>().apply {
+            entries.forEach { this[it.id.toString()] = true }
+        }
+    }
+    val quantityMap = remember(entries) {
+        mutableStateMapOf<String, Float>().apply {
+            entries.forEach { this[it.id.toString()] = 1f }
+        }
+    }
+    val editedMap = remember(entries) {
+        mutableStateMapOf<String, FoodEntry>().apply {
+            entries.forEach { this[it.id.toString()] = it }
+        }
+    }
+
+    var editingEntryId by remember { mutableStateOf<String?>(null) }
+
+    // Calculate totals of selected items
+    var totalCalories = 0
+    var totalProtein = 0.0
+    var totalCarbs = 0.0
+    var totalFat = 0.0
+    var totalSugar: Double? = null
+    var totalFiber: Double? = null
+    var totalSodium: Double? = null
+
+    entries.forEach { item ->
+        val idStr = item.id.toString()
+        if (checkedMap[idStr] == true) {
+            val q = quantityMap[idStr] ?: 1f
+            val baseItem = editedMap[idStr] ?: item
+            totalCalories += (baseItem.calories * q).toInt()
+            totalProtein += baseItem.protein * q
+            totalCarbs += baseItem.carbs * q
+            totalFat += baseItem.fat * q
+            baseItem.sugar?.let { totalSugar = (totalSugar ?: 0.0) + it * q }
+            baseItem.fiber?.let { totalFiber = (totalFiber ?: 0.0) + it * q }
+            baseItem.sodium?.let { totalSodium = (totalSodium ?: 0.0) + it * q }
+        }
+    }
 
     // Caloric contribution for bar widths
-    val macroTotal = (prot * 4 + carb * 4 + fat * 9).coerceAtLeast(1.0)
+    val macroTotal = (totalProtein * 4 + totalCarbs * 4 + totalFat * 9).coerceAtLeast(1.0)
 
     Box(
         modifier = Modifier
@@ -454,8 +570,7 @@ private fun FoodResultSheet(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 136.dp)
         ) {
-
-            // ── Hero card: emoji + name + serving size
+            // Hero section: captured image or platter emoji, and grand total calories
             item {
                 Box(
                     modifier = Modifier
@@ -469,108 +584,50 @@ private fun FoodResultSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = entry.emoji ?: "🍽️",
-                            fontSize = 72.sp
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        Text(
-                            text = entry.name,
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                color = TextPrimary
-                            ),
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 28.dp)
-                        )
-                        entry.servingSizeGrams?.let { grams ->
-                            Spacer(Modifier.height(8.dp))
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = CyanAccentBg
-                            ) {
-                                Text(
-                                    text = "~${(grams * quantity).toInt()} g per serving",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = CyanAccent,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
-                                )
+                        if (capturedImageBytes != null) {
+                            val bitmap = remember(capturedImageBytes) {
+                                BitmapFactory.decodeByteArray(capturedImageBytes, 0, capturedImageBytes.size)
                             }
+                            if (bitmap != null) {
+                                Image(
+                                    bitmap = bitmap.asImageBitmap(),
+                                    contentDescription = "Food Image",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(150.dp)
+                                        .clip(RoundedCornerShape(24.dp))
+                                        .border(2.dp, CyanAccent.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
+                                )
+                            } else {
+                                Text(text = "🍱", fontSize = 72.sp)
+                            }
+                        } else {
+                            Text(text = "🍱", fontSize = 72.sp)
                         }
-                    }
-                }
-            }
 
-            // ── Big calorie number
-            item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "$kcal",
-                        style = MaterialTheme.typography.displayLarge.copy(
-                            fontWeight = FontWeight.Black,
-                            color = CyanAccent,
-                            fontSize = 72.sp
-                        )
-                    )
-                    Text(
-                        text = "CALORIES",
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            color = TextMuted,
-                            letterSpacing = 4.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    )
-                }
-            }
-
-            // ── Quantity stepper
-            item {
-                Spacer(Modifier.height(16.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(BgSurface)
-                        .border(1.dp, BgOverlay, RoundedCornerShape(16.dp))
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        Text("Servings", style = MaterialTheme.typography.bodyMedium.copy(color = TextPrimary, fontWeight = FontWeight.SemiBold))
-                        Text("Tap ± to adjust portion", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        FilledIconButton(
-                            onClick = { if (quantity > 0.5f) quantity = (quantity - 0.5f).coerceAtLeast(0.5f) },
-                            modifier = Modifier.size(36.dp),
-                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = BgSurface2, contentColor = TextPrimary)
-                        ) { Text("−", style = MaterialTheme.typography.titleMedium) }
+                        Spacer(Modifier.height(14.dp))
 
                         Text(
-                            text = if (quantity % 1f == 0f) quantity.toInt().toString() else "%.1f".format(quantity),
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, color = TextPrimary),
-                            modifier = Modifier.widthIn(min = 36.dp),
-                            textAlign = TextAlign.Center
+                            text = "$totalCalories",
+                            style = MaterialTheme.typography.displayLarge.copy(
+                                fontWeight = FontWeight.Black,
+                                color = CyanAccent,
+                                fontSize = 72.sp
+                            )
                         )
-
-                        FilledIconButton(
-                            onClick = { quantity += 0.5f },
-                            modifier = Modifier.size(36.dp),
-                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = CyanAccent, contentColor = BgBase)
-                        ) { Text("+", style = MaterialTheme.typography.titleMedium) }
+                        Text(
+                            text = "TOTAL CALORIES",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                color = TextMuted,
+                                letterSpacing = 4.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        )
                     }
                 }
-                Spacer(Modifier.height(14.dp))
             }
 
-            // ── Macro bars
+            // Macro progress bars
             item {
                 Column(
                     modifier = Modifier
@@ -583,17 +640,19 @@ private fun FoodResultSheet(
                     verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
                     Text(
-                        "Macronutrients",
+                        "Macronutrients Summary",
                         style = MaterialTheme.typography.labelLarge.copy(color = CyanAccent, letterSpacing = 1.5.sp)
                     )
-                    MacroBar(label = "Protein", grams = prot, ratio = (prot * 4 / macroTotal).toFloat(), color = Color(0xFF34D399))
-                    MacroBar(label = "Carbs",   grams = carb, ratio = (carb * 4 / macroTotal).toFloat(), color = Color(0xFF60A5FA))
-                    MacroBar(label = "Fat",     grams = fat,  ratio = (fat  * 9 / macroTotal).toFloat(), color = Color(0xFFFBBF24))
+                    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                        MacroBar(label = "Protein", grams = totalProtein, ratio = (totalProtein * 4 / macroTotal).toFloat(), color = Color(0xFF34D399))
+                        MacroBar(label = "Carbs",   grams = totalCarbs, ratio = (totalCarbs * 4 / macroTotal).toFloat(), color = Color(0xFF60A5FA))
+                        MacroBar(label = "Fat",     grams = totalFat,  ratio = (totalFat  * 9 / macroTotal).toFloat(), color = Color(0xFFFBBF24))
+                    }
                 }
                 Spacer(Modifier.height(14.dp))
             }
 
-            // ── Feature 1: Calibrated dimensions display
+            // Reference calibrating (physical dimensions banner)
             if (calibratedDimensions != null) {
                 item {
                     Column(
@@ -627,7 +686,7 @@ private fun FoodResultSheet(
                 }
             }
 
-            // ── Feature 2: Restaurant context refinement
+            // Location Context refinement
             item {
                 Column(
                     modifier = Modifier
@@ -655,7 +714,7 @@ private fun FoodResultSheet(
                     Spacer(Modifier.height(10.dp))
                     if (isRefining) {
                         Text(
-                            "Analyzing menu & refining nutritional estimate...",
+                            "Analyzing menu & refining nutritional estimates...",
                             color = TextSecondary,
                             style = MaterialTheme.typography.bodySmall,
                             textAlign = TextAlign.Center
@@ -693,8 +752,8 @@ private fun FoodResultSheet(
                 Spacer(Modifier.height(14.dp))
             }
 
-            // ── Secondary nutrients
-            val hasSecondary = entry.sugar != null || entry.fiber != null || entry.sodium != null
+            // Secondary nutrients summary (Sugar, Fiber, Sodium)
+            val hasSecondary = totalSugar != null || totalFiber != null || totalSodium != null
             if (hasSecondary) {
                 item {
                     Column(
@@ -707,7 +766,7 @@ private fun FoodResultSheet(
                             .padding(20.dp)
                     ) {
                         Text(
-                            "More Details",
+                            "More Details Summary",
                             style = MaterialTheme.typography.labelLarge.copy(color = CyanAccent, letterSpacing = 1.5.sp)
                         )
                         Spacer(Modifier.height(16.dp))
@@ -715,17 +774,169 @@ private fun FoodResultSheet(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            entry.sugar?.let  { NutrientChip("Sugar",  "%.1f g".format(it * quantity), Modifier.weight(1f)) }
-                            entry.fiber?.let  { NutrientChip("Fiber",  "%.1f g".format(it * quantity), Modifier.weight(1f)) }
-                            entry.sodium?.let { NutrientChip("Sodium", "%.0f mg".format(it * quantity), Modifier.weight(1f)) }
+                            totalSugar?.let  { NutrientChip("Sugar",  "%.1f g".format(it), Modifier.weight(1f)) }
+                            totalFiber?.let  { NutrientChip("Fiber",  "%.1f g".format(it), Modifier.weight(1f)) }
+                            totalSodium?.let { NutrientChip("Sodium", "%.0f mg".format(it), Modifier.weight(1f)) }
                         }
                     }
                     Spacer(Modifier.height(14.dp))
                 }
             }
 
-            // ── Meal type picker
+            // Items checklist header
             item {
+                Text(
+                    text = "Detected Items",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = TextSecondary,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+                )
+            }
+
+            // Items checklist cards
+            items(entries.size) { index ->
+                val originalItem = entries[index]
+                val idStr = originalItem.id.toString()
+                val currentItem = editedMap[idStr] ?: originalItem
+                val checked = checkedMap[idStr] ?: true
+                val qty = quantityMap[idStr] ?: 1f
+
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = BgSurface),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp)
+                        .border(1.dp, BgOverlay, RoundedCornerShape(16.dp))
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { checkedMap[idStr] = it },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = CyanAccent,
+                                    uncheckedColor = TextMuted
+                                )
+                            )
+                            Text(
+                                currentItem.emoji ?: "🍽️",
+                                fontSize = 28.sp,
+                                modifier = Modifier.padding(horizontal = 6.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f).padding(start = 6.dp)) {
+                                Text(
+                                    currentItem.name,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                                Text(
+                                    "P: ${(currentItem.protein * qty).toInt()}g • C: ${(currentItem.carbs * qty).toInt()}g • F: ${(currentItem.fat * qty).toInt()}g",
+                                    color = TextMuted,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                                currentItem.servingSizeGrams?.let { grams ->
+                                    Text(
+                                        text = "~${(grams * qty).toInt()} g portion",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CyanAccent
+                                    )
+                                }
+                                currentItem.confidence?.let { conf ->
+                                    val (badgeText, badgeColor) = when {
+                                        conf >= 0.85 -> Pair("High Confidence 🟢", Color(0xFF34D399))
+                                        conf >= 0.6  -> Pair("Medium Confidence 🟡", Color(0xFFFBBF24))
+                                        else         -> Pair("Low Confidence 🔴", Color(0xFFF87171))
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = badgeText,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = badgeColor
+                                    )
+                                }
+                            }
+                            Text(
+                                "${(currentItem.calories * qty).toInt()} kcal",
+                                color = CyanAccent,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+
+                        if (checked) {
+                            Spacer(Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(start = 48.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                // Stepper
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = BgSurface2,
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clickable {
+                                                if (qty > 0.5f) {
+                                                    quantityMap[idStr] = (qty - 0.5f).coerceAtLeast(0.5f)
+                                                }
+                                            },
+                                        border = BorderStroke(1.dp, BgOverlay)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text("-", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                        }
+                                    }
+                                    Text(
+                                        text = "${"%.1f".format(qty)}x",
+                                        color = TextPrimary,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = BgSurface2,
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clickable {
+                                                quantityMap[idStr] = qty + 0.5f
+                                            },
+                                        border = BorderStroke(1.dp, BgOverlay)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text("+", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                        }
+                                    }
+                                }
+
+                                // Edit button
+                                Text(
+                                    "Edit Details",
+                                    color = CyanAccent,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clickable { editingEntryId = idStr }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Meal type picker
+            item {
+                Spacer(Modifier.height(8.dp))
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -769,22 +980,41 @@ private fun FoodResultSheet(
             }
         }
 
-        // ── Sticky bottom CTAs
+        // Sticky bottom CTAs
+        val checkedCount = entries.count { checkedMap[it.id.toString()] == true }
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(
                     Brush.verticalGradient(
-                        0f    to Color.Transparent,
-                        0.3f  to AppColors.AppBg
+                        listOf(Color.Transparent, AppColors.AppBg.copy(alpha = 0.95f), AppColors.AppBg)
                     )
                 )
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Button(
-                onClick = { onLog(selectedMeal, quantity) },
+                onClick = {
+                    val toSave = entries.filter { checkedMap[it.id.toString()] == true }.map { item ->
+                        val idStr = item.id.toString()
+                        val q = quantityMap[idStr] ?: 1f
+                        val current = editedMap[idStr] ?: item
+                        current.copy(
+                            calories = (current.calories * q).toInt(),
+                            protein = current.protein * q,
+                            carbs = current.carbs * q,
+                            fat = current.fat * q,
+                            sugar = current.sugar?.let { it * q },
+                            fiber = current.fiber?.let { it * q },
+                            sodium = current.sodium?.let { it * q },
+                            servingSizeGrams = current.servingSizeGrams?.let { it * q },
+                            mealType = selectedMeal
+                        )
+                    }
+                    onLog(toSave)
+                },
+                enabled = checkedCount > 0,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp),
@@ -792,8 +1022,9 @@ private fun FoodResultSheet(
                 shape = RoundedCornerShape(16.dp),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp)
             ) {
+                val btnLabel = if (checkedCount == 1) "Log 1 Item" else "Log $checkedCount Items"
                 Text(
-                    "Log to ${selectedMeal.displayName}",
+                    "$btnLabel • $totalCalories kcal",
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.ExtraBold)
                 )
             }
@@ -809,6 +1040,128 @@ private fun FoodResultSheet(
                 Text("Retake Photo", style = MaterialTheme.typography.bodyMedium)
             }
         }
+    }
+
+    // Edit Item Dialog
+    editingEntryId?.let { idStr ->
+        val itemToEdit = editedMap[idStr] ?: return@let
+        var editableName by remember { mutableStateOf(itemToEdit.name) }
+        var editableCalories by remember { mutableStateOf(itemToEdit.calories.toString()) }
+        var editableProtein by remember { mutableStateOf(itemToEdit.protein.toString()) }
+        var editableCarbs by remember { mutableStateOf(itemToEdit.carbs.toString()) }
+        var editableFat by remember { mutableStateOf(itemToEdit.fat.toString()) }
+
+        AlertDialog(
+            onDismissRequest = { editingEntryId = null },
+            title = { Text("Edit Item", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            containerColor = BgSurface,
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = editableName,
+                        onValueChange = { editableName = it },
+                        label = { Text("Name", color = TextSecondary) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = CyanAccent,
+                            unfocusedBorderColor = BgOverlay,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            focusedContainerColor = BgSurface2,
+                            unfocusedContainerColor = BgSurface2
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editableCalories,
+                        onValueChange = { editableCalories = it },
+                        label = { Text("Calories (kcal)", color = TextSecondary) },
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = CyanAccent,
+                            unfocusedBorderColor = BgOverlay,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            focusedContainerColor = BgSurface2,
+                            unfocusedContainerColor = BgSurface2
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = editableProtein,
+                            onValueChange = { editableProtein = it },
+                            label = { Text("Protein (g)", color = TextSecondary) },
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = CyanAccent,
+                                unfocusedBorderColor = BgOverlay,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary,
+                                focusedContainerColor = BgSurface2,
+                                unfocusedContainerColor = BgSurface2
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = editableCarbs,
+                            onValueChange = { editableCarbs = it },
+                            label = { Text("Carbs (g)", color = TextSecondary) },
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = CyanAccent,
+                                unfocusedBorderColor = BgOverlay,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary,
+                                focusedContainerColor = BgSurface2,
+                                unfocusedContainerColor = BgSurface2
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = editableFat,
+                            onValueChange = { editableFat = it },
+                            label = { Text("Fat (g)", color = TextSecondary) },
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = CyanAccent,
+                                unfocusedBorderColor = BgOverlay,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary,
+                                focusedContainerColor = BgSurface2,
+                                unfocusedContainerColor = BgSurface2
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val calories = editableCalories.toIntOrNull() ?: itemToEdit.calories
+                        val protein = editableProtein.toDoubleOrNull() ?: itemToEdit.protein
+                        val carbs = editableCarbs.toDoubleOrNull() ?: itemToEdit.carbs
+                        val fat = editableFat.toDoubleOrNull() ?: itemToEdit.fat
+
+                        editedMap[idStr] = itemToEdit.copy(
+                            name = editableName,
+                            calories = calories,
+                            protein = protein,
+                            carbs = carbs,
+                            fat = fat
+                        )
+                        editingEntryId = null
+                    }
+                ) {
+                    Text("Save", color = CyanAccent, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingEntryId = null }) {
+                    Text("Cancel", color = TextMuted)
+                }
+            }
+        )
     }
 }
 
@@ -867,4 +1220,34 @@ private fun NutrientChip(label: String, value: String, modifier: Modifier = Modi
         )
         Text(label, style = MaterialTheme.typography.labelSmall, color = TextMuted)
     }
+}
+
+@Composable
+private fun BarcodeResultDialog(
+    entry: FoodEntry,
+    onSave: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = BgSurface,
+        title = { Text(entry.name, color = TextPrimary, fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                Text("%.0f kcal".format(entry.calories.toDouble()), color = CyanAccent, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text("Protein: %.1fg".format(entry.protein), color = TextSecondary)
+                Text("Carbs: %.1fg".format(entry.carbs), color = TextSecondary)
+                Text("Fat: %.1fg".format(entry.fat), color = TextSecondary)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onSave) {
+                Text("Save", color = CyanAccent, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = TextMuted) }
+        }
+    )
 }
