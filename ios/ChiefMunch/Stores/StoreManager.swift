@@ -93,6 +93,9 @@ class StoreManager {
     // MARK: - Computed
 
     var canScan: Bool {
+        if AIProviderSettings.isUserAPIKey {
+            return true
+        }
         if isSubscribed {
             resetDailyCounterIfNeeded()
             return dailyScansUsed < AIAccessSettings.paidFoodDailyRequestLimit
@@ -100,9 +103,17 @@ class StoreManager {
         return freeScansUsed < 4
     }
 
-    var canUseApp: Bool { isSubscribed || freeScansUsed < 4 }
+    var canUseApp: Bool {
+        if AIProviderSettings.isUserAPIKey {
+            return true
+        }
+        return isSubscribed || freeScansUsed < 4
+    }
 
     var remainingScans: Int {
+        if AIProviderSettings.isUserAPIKey {
+            return 999
+        }
         if isSubscribed {
             resetDailyCounterIfNeeded()
             return max(0, AIAccessSettings.paidFoodDailyRequestLimit - dailyScansUsed)
@@ -245,6 +256,10 @@ class StoreManager {
     // MARK: - Usage tracking
 
     func recordScan() {
+        if AIProviderSettings.isUserAPIKey {
+            // User is using their own API key, do not consume subscription/free limits
+            return
+        }
         if isSubscribed {
             resetDailyCounterIfNeeded()
             dailyScansUsed += 1

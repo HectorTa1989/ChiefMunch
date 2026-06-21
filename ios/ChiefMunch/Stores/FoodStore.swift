@@ -83,7 +83,7 @@ class FoodStore {
 
     func syncEmailIngestedEntries(token: String) async -> Int {
         guard !token.isEmpty else { return 0 }
-        guard let url = URL(string: "https://chiefmunch-email-worker.hectorta.workers.dev/fetch?token=\(token)") else {
+        guard let url = URL(string: "https://chiefmunch-email-worker.hectorta1989.workers.dev/fetch?token=\(token)") else {
             return 0
         }
         

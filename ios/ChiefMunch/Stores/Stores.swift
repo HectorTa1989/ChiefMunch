@@ -199,3 +199,44 @@ class ChatStore {
         messages = decoded
     }
 }
+
+// ─────────────────────────────────────────────────────────────
+// MARK: - WaterStore
+// ─────────────────────────────────────────────────────────────
+
+@Observable
+class WaterStore {
+    private(set) var logs: [String: Int] = [:]
+    private let key = "chiefmunch_water_logs"
+
+    init() { load() }
+
+    func todayIntake() -> Int {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        let dateString = formatter.string(from: Date())
+        return logs[dateString] ?? 0
+    }
+
+    func addWater(ml: Int) {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        let dateString = formatter.string(from: Date())
+        logs[dateString] = (logs[dateString] ?? 0) + ml
+        persist()
+    }
+
+    private func persist() {
+        if let data = try? JSONEncoder().encode(logs) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
+    private func load() {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let decoded = try? JSONDecoder().decode([String: Int].self, from: data)
+        else { return }
+        logs = decoded
+    }
+}
+
