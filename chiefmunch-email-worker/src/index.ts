@@ -153,12 +153,58 @@ ${rawText}
     
     const corsHeaders = {
       "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization",
     };
 
     if (request.method === "OPTIONS") {
       return new Response(null, { headers: corsHeaders });
+    }
+
+    // Proxy Gemini API calls securely using server-side environment key
+    if (url.pathname.startsWith("/proxy/")) {
+      const targetPath = url.pathname.substring("/proxy/".length);
+      const apiKey = env.GEMINI_API_KEY;
+      if (!apiKey) {
+        return new Response("Proxy error: GEMINI_API_KEY secret is not set in Worker environment", { 
+          status: 500, 
+          headers: corsHeaders 
+        });
+      }
+      
+      const targetUrl = `https://generativelanguage.googleapis.com/v1beta/${targetPath}?key=${apiKey}`;
+      const method = request.method;
+      const headers = new Headers(request.headers);
+      headers.delete("Host");
+      
+      let body: any = null;
+      if (method !== "GET" && method !== "HEAD") {
+        body = await request.arrayBuffer();
+      }
+      
+      try {
+        const geminiResponse = await fetch(targetUrl, {
+          method,
+          headers,
+          body
+        });
+        
+        const responseHeaders = new Headers(geminiResponse.headers);
+        for (const [key, val] of Object.entries(corsHeaders)) {
+          responseHeaders.set(key, val);
+        }
+        
+        return new Response(geminiResponse.body, {
+          status: geminiResponse.status,
+          statusText: geminiResponse.statusText,
+          headers: responseHeaders
+        });
+      } catch (e: any) {
+        return new Response(`Proxy request failed: ${e.message}`, { 
+          status: 502, 
+          headers: corsHeaders 
+        });
+      }
     }
 
     if (url.pathname === "/fetch") {

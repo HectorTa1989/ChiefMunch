@@ -9,4 +9,4 @@ compatibility_date = "2024-05-29"
 # KV Namespace for storing pending food entries
 [[kv_namespaces]]
 binding = "CHIEF_MUNCH_KV"
-id = "YOUR_KV_NAMESPACE_ID_HERE"
+id = "747d3e7332fc471886b2844f4bba96ce"
