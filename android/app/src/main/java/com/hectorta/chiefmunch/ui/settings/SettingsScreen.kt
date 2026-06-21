@@ -27,6 +27,10 @@ fun SettingsScreen(container: AppContainer, nav: NavController) {
     }
     val state by vm.state.collectAsState()
 
+    LaunchedEffect(Unit) {
+        vm.refreshApiKeyStatus()
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -61,8 +65,14 @@ fun SettingsScreen(container: AppContainer, nav: NavController) {
         SettingRow(
             icon = Icons.Outlined.Key,
             title = "API Key",
-            subtitle = if (state.hasApiKey) "Configured ✓" else "Not set",
+            subtitle = state.apiKeyStatus,
             onClick = { nav.navigate("settings_apikey") }
+        )
+        SettingRow(
+            icon = Icons.Outlined.Storage,
+            title = "Database Keys",
+            subtitle = "USDA & FatSecret credentials",
+            onClick = { nav.navigate("settings_database_keys") }
         )
 
         // ── Appearance

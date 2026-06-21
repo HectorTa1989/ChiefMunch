@@ -12,6 +12,7 @@ data class SettingsState(
     val profileSummary: String = "Set up your profile",
     val selectedProvider: String = "Google Gemini",
     val hasApiKey: Boolean = false,
+    val apiKeyStatus: String = "Not set",
     val themeColorKey: String = "cyan",
     val useMetric: Boolean = true,
     val healthConnectEnabled: Boolean = false,
@@ -42,13 +43,21 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
             val weeklyRolling = array[5] as Boolean
             val healthConnect = array[6] as Boolean
 
-            _state.value.copy(
+            val providerName = provider ?: "Google Gemini"
+            val key = container.keyStore.getKey(providerName)
+            val hasCustomKey = !key.isNullOrBlank()
+            val isGemini = providerName == "Google Gemini"
+            val status = if (hasCustomKey) "Custom Key ✓" else if (isGemini) "Default Key ✓" else "Not set"
+
+            SettingsState(
                 profileName   = profile?.displayName ?: "User",
                 profileSummary = profile?.let {
                     val w = if (metric) "%.1f kg".format(it.weightKg) else "%.1f lb".format(it.weightKg * 2.20462)
                     "${it.age}y · $w · ${it.activityLevel.displayName}"
                 } ?: "Set up your profile",
-                selectedProvider      = provider ?: "Google Gemini",
+                selectedProvider      = providerName,
+                hasApiKey             = hasCustomKey,
+                apiKeyStatus          = status,
                 themeColorKey         = colorKey,
                 useMetric             = metric,
                 notificationsEnabled  = notifs,
@@ -58,12 +67,19 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         }
             .onEach { _state.value = it }
             .launchIn(viewModelScope)
+    }
 
+    fun refreshApiKeyStatus() {
         viewModelScope.launch {
-            val key = container.keyStore.getKey(
-                container.prefs.selectedAIProvider.first() ?: "Google Gemini"
+            val providerName = container.prefs.selectedAIProvider.first() ?: "Google Gemini"
+            val key = container.keyStore.getKey(providerName)
+            val hasCustomKey = !key.isNullOrBlank()
+            val isGemini = providerName == "Google Gemini"
+            val status = if (hasCustomKey) "Custom Key ✓" else if (isGemini) "Default Key ✓" else "Not set"
+            _state.value = _state.value.copy(
+                hasApiKey = hasCustomKey,
+                apiKeyStatus = status
             )
-            _state.value = _state.value.copy(hasApiKey = !key.isNullOrBlank())
         }
     }
 

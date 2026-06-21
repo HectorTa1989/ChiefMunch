@@ -30,6 +30,7 @@ import com.hectorta.chiefmunch.ui.progress.ProgressScreen
 import com.hectorta.chiefmunch.ui.recent.RecentMealsScreen
 import com.hectorta.chiefmunch.ui.search.FoodSearchScreen
 import com.hectorta.chiefmunch.ui.settings.ApiKeyScreen
+import com.hectorta.chiefmunch.ui.settings.DatabaseKeysScreen
 import com.hectorta.chiefmunch.ui.settings.EmailLoggingScreen
 import com.hectorta.chiefmunch.ui.settings.OptionalNutrientGoalsScreen
 import com.hectorta.chiefmunch.ui.settings.SettingsScreen
@@ -52,6 +53,7 @@ private object Routes {
     const val SETTINGS_AI = "settings_ai"
     const val SETTINGS_PROFILE = "settings_profile"
     const val SETTINGS_EMAIL = "settings_email"
+    const val SETTINGS_DATABASE_KEYS = "settings_database_keys"
 
     val bottomTabs = setOf(HOME, PROGRESS, COACH, SETTINGS)
 }
@@ -148,6 +150,9 @@ fun ChiefMunchNavHost(
                 }
                 composable(Routes.SETTINGS_EMAIL) {
                     EmailLoggingScreen(container = container, onBack = { nav.popBackStack() })
+                }
+                composable(Routes.SETTINGS_DATABASE_KEYS) {
+                    DatabaseKeysScreen(container = container, onBack = { nav.popBackStack() })
                 }
             }
         }
