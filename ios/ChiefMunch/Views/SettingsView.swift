@@ -37,7 +37,9 @@ struct SettingsView: View {
 
     private var profile: UserProfile? { profileStore.profile }
     private var provider: AIProvider   { AIProviderSettings.currentProvider }
-    private var hasKey: Bool           { AIProviderSettings.currentAPIKey != nil }
+    private var hasKey: Bool {
+        AIProviderSettings.isUserAPIKey || provider == .gemini
+    }
 
     var body: some View {
         NavigationStack {
@@ -75,9 +77,26 @@ struct SettingsView: View {
                                    value: provider.rawValue,
                                    action: { showProviderPicker = true })
                         SettingRow(icon: "key.fill", label: "API Key",
-                                   value: hasKey ? "Configured ✓" : "Not set",
+                                   value: hasKey ? (AIProviderSettings.isUserAPIKey ? "Custom Key ✓" : "Default Key ✓") : "Not set",
                                    iconColor: hasKey ? cyan : colorError,
-                                   action: { apiKeyEntry = AIProviderSettings.currentAPIKey ?? ""; showAPIKeyEntry = true })
+                                   action: { apiKeyEntry = AIProviderSettings.isUserAPIKey ? (AIProviderSettings.currentAPIKey ?? "") : ""; showAPIKeyEntry = true })
+                        
+                        NavigationLink {
+                            DatabaseKeysView()
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "square.stack.3d.up.fill").foregroundColor(cyan).frame(width: 20)
+                                Text("Database Keys").font(.system(size: 15, weight: .medium)).foregroundColor(textPrimary)
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.system(size: 12)).foregroundColor(Color(hex: 0x52525B))
+                            }
+                            .padding(.horizontal, 16).padding(.vertical, 13)
+                            .background(bgSurface)
+                            .cornerRadius(12)
+                            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(bgOverlay))
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 16).padding(.bottom, 4)
                     }
 
                     // ── Email Logging

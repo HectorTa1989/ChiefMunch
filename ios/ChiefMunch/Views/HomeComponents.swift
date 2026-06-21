@@ -440,3 +440,240 @@ private struct LogOptionRow: View {
         .buttonStyle(.plain)
     }
 }
+
+// ─────────────────────────────────────────────────────────────
+// MARK: - WaterTrackCard
+// ─────────────────────────────────────────────────────────────
+
+struct WaterTrackCard: View {
+    let todayMl: Int
+    let onAdd: (Int) -> Void
+
+    private let goalMl = 2000
+    private var progress: Double {
+        Double(todayMl) / Double(goalMl)
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Text("💧 Water")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(textPrimary)
+                Spacer()
+            }
+
+            HStack(spacing: 12) {
+                // Visual glass progression
+                ZStack(alignment: .bottom) {
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(cyanAccent.opacity(0.3), lineWidth: 2)
+                        .frame(width: 30, height: 50)
+                    
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(cyanAccent.opacity(0.7))
+                        .frame(width: 26, height: CGFloat(min(progress, 1.0) * 46))
+                        .padding(2)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(todayMl) ml")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundColor(textPrimary)
+                    Text("Goal: 2000 ml")
+                        .font(.system(size: 11))
+                        .foregroundColor(textSecondary)
+                }
+                Spacer()
+            }
+            .padding(.vertical, 4)
+
+            HStack(spacing: 8) {
+                Button {
+                    onAdd(250)
+                } label: {
+                    Text("+250ml")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(bgBase)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 28)
+                        .background(cyanAccent)
+                        .cornerRadius(6)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    onAdd(500)
+                } label: {
+                    Text("+500ml")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(bgBase)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 28)
+                        .background(cyanAccent)
+                        .cornerRadius(6)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(14)
+        .background(bgSurface)
+        .cornerRadius(16)
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(bgOverlay, lineWidth: 1))
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+// MARK: - WeightTrackCard
+// ─────────────────────────────────────────────────────────────
+
+struct WeightTrackCard: View {
+    let latestWeight: Double?
+    let useMetric: Bool
+    let onLogClick: () -> Void
+
+    private var weightDisplay: String {
+        guard let w = latestWeight else { return "--" }
+        if useMetric {
+            return String(format: "%.1f kg", w)
+        } else {
+            return String(format: "%.1f lbs", w * 2.20462)
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Text("⚖️ Weight")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(textPrimary)
+                Spacer()
+            }
+
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(cyanAccent.opacity(0.1))
+                        .frame(width: 40, height: 40)
+                    Image(systemName: "scalemass.fill")
+                        .font(.system(size: 18))
+                        .foregroundColor(cyanAccent)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(weightDisplay)
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundColor(textPrimary)
+                    Text("Latest Log")
+                        .font(.system(size: 11))
+                        .foregroundColor(textSecondary)
+                }
+                Spacer()
+            }
+            .padding(.vertical, 9)
+
+            Button(action: onLogClick) {
+                Text("Log Weight")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(cyanAccent)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 28)
+                    .background(bgSurface2)
+                    .cornerRadius(6)
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(bgOverlay, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(14)
+        .background(bgSurface)
+        .cornerRadius(16)
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(bgOverlay, lineWidth: 1))
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+// MARK: - WeightSliderDialog
+// ─────────────────────────────────────────────────────────────
+
+struct WeightSliderDialog: View {
+    let currentWeight: Double // always passed in kg
+    let useMetric: Bool
+    let onSave: (Double) -> Void
+    let onDismiss: () -> Void
+
+    @State private var sliderValue: Double
+
+    init(currentWeight: Double, useMetric: Bool, onSave: @escaping (Double) -> Void, onDismiss: @escaping () -> Void) {
+        self.useMetric = useMetric
+        self.onSave = onSave
+        self.onDismiss = onDismiss
+        
+        let initialVal = useMetric ? currentWeight : (currentWeight * 2.20462)
+        self._sliderValue = State(initialValue: initialVal)
+    }
+
+    private var displayValueString: String {
+        if useMetric {
+            return String(format: "%.1f kg", sliderValue)
+        } else {
+            return String(format: "%.1f lbs", sliderValue)
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 24) {
+            Text("Log Body Weight")
+                .font(.system(size: 20, weight: .bold))
+                .foregroundColor(textPrimary)
+                .padding(.top, 24)
+
+            VStack(spacing: 12) {
+                Text(displayValueString)
+                    .font(.system(size: 36, weight: .black))
+                    .foregroundColor(cyanAccent)
+                
+                Slider(
+                    value: $sliderValue,
+                    in: useMetric ? 40.0...180.0 : 90.0...400.0,
+                    step: 0.1
+                )
+                .tint(cyanAccent)
+                .padding(.horizontal, 24)
+
+                Text(useMetric ? "Slide to adjust weight (kg)" : "Slide to adjust weight (lbs)")
+                    .font(.system(size: 12))
+                    .foregroundColor(textSecondary)
+            }
+            .padding(.vertical, 16)
+            .background(bgSurface)
+            .cornerRadius(16)
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(bgOverlay))
+            .padding(.horizontal, 24)
+
+            VStack(spacing: 12) {
+                Button {
+                    let savedWeightKg = useMetric ? sliderValue : (sliderValue / 2.20462)
+                    onSave(savedWeightKg)
+                } label: {
+                    Text("Save Weight")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(bgBase)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(cyanAccent)
+                        .cornerRadius(12)
+                }
+                
+                Button(action: onDismiss) {
+                    Text("Cancel")
+                        .font(.system(size: 15))
+                        .foregroundColor(textSecondary)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
+        }
+        .background(bgBase)
+    }
+}
+

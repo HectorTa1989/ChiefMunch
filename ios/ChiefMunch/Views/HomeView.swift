@@ -9,6 +9,8 @@ struct HomeView: View {
     @Environment(ProfileStore.self) private var profileStore
     @Environment(StoreManager.self) private var storeManager
     @Environment(HealthKitManager.self)  private var healthKit
+    @Environment(WeightStore.self)  private var weightStore
+    @Environment(WaterStore.self)   private var waterStore
 
     @AppStorage(AppThemeColor.storageKey) private var themeColorRaw = AppThemeColor.defaultColor.rawValue
     @AppStorage("useMetric") private var useMetric = true
@@ -21,8 +23,8 @@ struct HomeView: View {
     @State private var showVoice = false
     @State private var showManual = false
     @State private var showRecent = false
-    @State private var analyzingResult: FoodAnalysis? = nil
-    @State private var capturedImage: UIImage? = nil
+    @State private var analyzingResultGroup: FoodAnalysisResultGroup? = nil
+    @State private var showWeightSlider = false
     @State private var healthInsight: HealthInsight? = nil
     @State private var healthInsightDismissed = false
     
@@ -137,6 +139,35 @@ struct HomeView: View {
                     )
                     .padding(.horizontal, 16)
 
+                    // Quick Track Section
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Quick Track")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(Color(hex: 0xFAFAFA))
+                            .padding(.horizontal, 16)
+                            .padding(.top, 8)
+                        
+                        HStack(spacing: 12) {
+                            WaterTrackCard(
+                                todayMl: waterStore.todayIntake(),
+                                onAdd: { ml in
+                                    waterStore.addWater(ml: ml)
+                                }
+                            )
+                            .frame(maxWidth: .infinity)
+                            
+                            WeightTrackCard(
+                                latestWeight: weightStore.latest?.weightKg,
+                                useMetric: useMetric,
+                                onLogClick: {
+                                    showWeightSlider = true
+                                }
+                            )
+                            .frame(maxWidth: .infinity)
+                        }
+                        .padding(.horizontal, 16)
+                    }
+
                     // Meal sections
                     ForEach(MealType.allCases) { meal in
                         let entries = dayEntries.filter { $0.mealType == meal }
@@ -189,10 +220,14 @@ struct HomeView: View {
         .sheet(isPresented: $showCamera) {
             CameraCaptureSheet(
                 mealType: MealType.currentMeal,
-                onResult: { result in
+                onResult: { results, image, width, height in
                     showCamera = false
-                    // Navigate to review sheet — push result into a state var
-                    analyzingResult = result
+                    analyzingResultGroup = FoodAnalysisResultGroup(
+                        items: results,
+                        capturedImage: image,
+                        widthCm: width,
+                        heightCm: height
+                    )
                 },
                 onDismiss: { showCamera = false }
             )
@@ -201,25 +236,87 @@ struct HomeView: View {
             .ignoresSafeArea()
         }
         .sheet(isPresented: $showBarcode) {
-            // Barcode scanner uses camera + MLKit on Android; iOS uses AVFoundation
-            // Minimal implementation: open photo library for barcode image
-            ImagePickerView(sourceType: .photoLibrary,
-                isReferenceMode: .constant(false),
-                onImagePicked: { _ in showBarcode = false },
-                onCancel: { showBarcode = false })
-                .ignoresSafeArea()
+            BarcodeScannerView(
+                onScan: { barcode in
+                    showBarcode = false
+                    Task {
+                        do {
+                            if let entry = try await OpenFoodFactsService.lookup(barcode: barcode) {
+                                let analysis = FoodAnalysis(
+                                    name: entry.name,
+                                    calories: entry.calories,
+                                    protein: entry.protein,
+                                    carbs: entry.carbs,
+                                    fat: entry.fat,
+                                    emoji: entry.emoji ?? "🍱",
+                                    sugar: entry.sugar,
+                                    fiber: entry.fiber,
+                                    sodium: entry.sodium,
+                                    servingSizeGrams: entry.servingSizeGrams,
+                                    confidence: 1.0
+                                )
+                                await MainActor.run {
+                                    self.analyzingResultGroup = FoodAnalysisResultGroup(
+                                        items: [analysis],
+                                        capturedImage: nil,
+                                        widthCm: nil,
+                                        heightCm: nil
+                                    )
+                                }
+                            } else {
+                                await MainActor.run {
+                                    let fallback = FoodAnalysis(
+                                        name: "Scanned Barcode: \(barcode)",
+                                        calories: 0,
+                                        protein: 0,
+                                        carbs: 0,
+                                        fat: 0,
+                                        emoji: "🔍",
+                                        sugar: nil,
+                                        fiber: nil,
+                                        sodium: nil,
+                                        servingSizeGrams: 100,
+                                        confidence: 1.0
+                                    )
+                                    self.analyzingResultGroup = FoodAnalysisResultGroup(
+                                        items: [fallback],
+                                        capturedImage: nil,
+                                        widthCm: nil,
+                                        heightCm: nil
+                                    )
+                                }
+                            }
+                        } catch {
+                            print("Barcode lookup error: \(error)")
+                        }
+                    }
+                },
+                onDismiss: {
+                    showBarcode = false
+                }
+            )
+            .ignoresSafeArea()
         }
         .sheet(isPresented: $showVoice) {
             VoiceInputSheet(onResult: { text, isRecipe, portions in
                 showVoice = false
                 Task {
-                    let result: FoodAnalysis?
+                    let results: [FoodAnalysis]?
                     if isRecipe {
-                        result = try? await GeminiService.analyzeRecipe(ingredients: text, portions: portions)
+                        results = try? await GeminiService.analyzeRecipe(ingredients: text, portions: portions)
                     } else {
-                        result = try? await GeminiService.analyzeFood(text: text)
+                        results = try? await GeminiService.analyzeFood(text: text)
                     }
-                    if let result { analyzingResult = result }
+                    if let results, !results.isEmpty {
+                        await MainActor.run {
+                            analyzingResultGroup = FoodAnalysisResultGroup(
+                                items: results,
+                                capturedImage: nil,
+                                widthCm: nil,
+                                heightCm: nil
+                            )
+                        }
+                    }
                 }
             }, onDismiss: { showVoice = false })
         }
@@ -229,19 +326,34 @@ struct HomeView: View {
             }, onDismiss: { showManual = false })
             .environment(foodStore)
         }
-        .sheet(item: $analyzingResult) { result in
+        .sheet(item: $analyzingResultGroup) { group in
             ReviewAndLogFoodView(
-                result: result,
+                resultGroup: group,
                 mealType: MealType.currentMeal,
-                onLog: { finalResult, multiplier in
-                    let entry = finalResult.toFoodEntry(multiplier: multiplier, mealType: MealType.currentMeal)
-                    foodStore.add(entry)
+                onLog: { finalEntries in
+                    for entry in finalEntries {
+                        foodStore.add(entry)
+                    }
                     storeManager.recordScan()
-                    analyzingResult = nil
+                    analyzingResultGroup = nil
                 }
             )
             .environment(foodStore)
             .environment(storeManager)
+        }
+        .sheet(isPresented: $showWeightSlider) {
+            WeightSliderDialog(
+                currentWeight: weightStore.latest?.weightKg ?? 70.0,
+                useMetric: useMetric,
+                onSave: { weightKg in
+                    weightStore.add(WeightEntry(weightKg: weightKg))
+                    showWeightSlider = false
+                },
+                onDismiss: {
+                    showWeightSlider = false
+                }
+            )
+            .presentationDetents([.medium])
         }
         .sheet(isPresented: $showPaywall) { PaywallView() }
         .task {
@@ -303,40 +415,57 @@ private extension Double {
 }
 
 // ─────────────────────────────────────────────────────────────
-// MARK: - Camera capture sheet (AI Photo Scanner)
+// MARK: - Camera capture sheet (AI Photo Scanner with Unified Background Barcode)
 // ─────────────────────────────────────────────────────────────
+
+struct FoodAnalysisResultGroup: Identifiable {
+    let id = UUID()
+    var items: [FoodAnalysis]
+    var capturedImage: UIImage?
+    var widthCm: Double?
+    var heightCm: Double?
+}
 
 struct CameraCaptureSheet: View {
     @Environment(FoodStore.self)    private var foodStore
     @Environment(StoreManager.self) private var storeManager
     let mealType: MealType
-    let onResult: (FoodAnalysis) -> Void
+    let onResult: ([FoodAnalysis], UIImage, Double?, Double?) -> Void
     let onDismiss: () -> Void
 
     @State private var isAnalyzing = false
+    @State private var analysisProgressText = "Analyzing..."
     @State private var errorMessage: String? = nil
-    @State private var capturedImage: UIImage? = nil
     @State private var isReferenceMode = false
+
+    // Barcode Unified Scanner States
+    @State private var scannedBarcodeEntry: FoodEntry? = nil
+    @State private var isBarcodeLoading = false
 
     var body: some View {
         ZStack {
             Color(hex: 0x09090B).ignoresSafeArea()
 
             if isAnalyzing {
-                AnalyzingOverlay()
-            } else {
-                VStack(spacing: 0) {
-                    // Native UIImagePickerController wrapper
-                    ImagePickerView(
-                        sourceType: .camera,
-                        isReferenceMode: $isReferenceMode,
-                        onImagePicked: { img in
-                            capturedImage = img
-                            analyze(img)
-                        },
-                        onCancel: onDismiss
-                    )
+                AnalyzingOverlay(progressText: analysisProgressText)
+            } else if isBarcodeLoading {
+                VStack(spacing: 20) {
+                    ProgressView().tint(Color(hex: 0x00D4D4))
+                    Text("Looking up barcode...")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Color(hex: 0x00D4D4))
                 }
+            } else {
+                UnifiedCameraPreviewRepresentable(
+                    isReferenceMode: $isReferenceMode,
+                    onCapture: { img in
+                        analyze(img)
+                    },
+                    onBarcodeScanned: { barcode in
+                        lookupBarcode(barcode)
+                    },
+                    onCancel: onDismiss
+                )
             }
 
             if let err = errorMessage {
@@ -352,10 +481,60 @@ struct CameraCaptureSheet: View {
                 }
             }
         }
+        .sheet(item: $scannedBarcodeEntry) { entry in
+            BarcodeResultDialog(
+                entry: entry,
+                onSave: {
+                    var copy = entry
+                    copy.source = .barcode
+                    foodStore.add(copy)
+                    onDismiss()
+                },
+                onDismiss: {
+                    scannedBarcodeEntry = nil
+                }
+            )
+            .presentationDetents([.medium])
+        }
+    }
+
+    private func lookupBarcode(_ barcode: String) {
+        isBarcodeLoading = true
+        Task {
+            do {
+                if let entry = try await OpenFoodFactsService.lookup(barcode: barcode) {
+                    await MainActor.run {
+                        self.scannedBarcodeEntry = entry
+                        self.isBarcodeLoading = false
+                    }
+                } else {
+                    await MainActor.run {
+                        let fallback = FoodEntry(
+                            name: "Scanned Barcode: \(barcode)",
+                            calories: 0,
+                            protein: 0,
+                            carbs: 0,
+                            fat: 0,
+                            source: .barcode,
+                            mealType: mealType,
+                            servingSizeGrams: 100
+                        )
+                        self.scannedBarcodeEntry = fallback
+                        self.isBarcodeLoading = false
+                    }
+                }
+            } catch {
+                print("Barcode lookup error: \(error)")
+                await MainActor.run {
+                    self.isBarcodeLoading = false
+                }
+            }
+        }
     }
 
     private func analyze(_ image: UIImage) {
         isAnalyzing = true
+        analysisProgressText = "Starting..."
         errorMessage = nil
         Task {
             do {
@@ -363,25 +542,33 @@ struct CameraCaptureSheet: View {
                 var heightCm: Double? = nil
                 
                 if isReferenceMode {
+                    analysisProgressText = "Calibrating..."
                     if let dims = await PortionSizingService.estimateFoodDimensions(image: image) {
                         widthCm = dims.widthCm
                         heightCm = dims.heightCm
                     }
                 }
                 
-                var result = try await GeminiService.analyzeFood(
+                let result = try await GeminiService.analyzeFood(
                     image: image,
                     widthCm: widthCm,
-                    heightCm: heightCm
+                    heightCm: heightCm,
+                    onProgress: { stage in
+                        Task { @MainActor in
+                            self.analysisProgressText = stage
+                        }
+                    }
                 )
-                result.capturedImage = image
-                result.widthCm = widthCm
-                result.heightCm = heightCm
-                storeManager.recordScan()
-                onResult(result)
+                
+                await MainActor.run {
+                    storeManager.recordScan()
+                    onResult(result, image, widthCm, heightCm)
+                }
             } catch {
-                errorMessage = error.localizedDescription
-                isAnalyzing = false
+                await MainActor.run {
+                    errorMessage = error.localizedDescription
+                    isAnalyzing = false
+                }
             }
         }
     }
@@ -392,6 +579,7 @@ struct CameraCaptureSheet: View {
 // ─────────────────────────────────────────────────────────────
 
 struct AnalyzingOverlay: View {
+    let progressText: String
     @State private var rotation = 0.0
     var body: some View {
         VStack(spacing: 20) {
@@ -407,7 +595,7 @@ struct AnalyzingOverlay: View {
                     .animation(.linear(duration: 0.9).repeatForever(autoreverses: false), value: rotation)
                     .onAppear { rotation = 360 }
             }
-            Text("AI is analyzing your meal…")
+            Text(progressText)
                 .font(.system(size: 15, weight: .medium))
                 .foregroundColor(Color(hex: 0xA1A1AA))
         }
@@ -417,101 +605,310 @@ struct AnalyzingOverlay: View {
 }
 
 // ─────────────────────────────────────────────────────────────
-// MARK: - UIImagePickerController bridge
+// MARK: - BarcodeResultDialog
 // ─────────────────────────────────────────────────────────────
 
-import UIKit
+struct BarcodeResultDialog: View {
+    let entry: FoodEntry
+    let onSave: () -> Void
+    let onDismiss: () -> Void
 
-struct ImagePickerView: UIViewControllerRepresentable {
-    let sourceType: UIImagePickerController.SourceType
+    private let cyanAccent = Color(hex: 0x00D4D4)
+    private let bgSurface  = Color(hex: 0x0C0C0F)
+    private let bgBase     = Color(hex: 0x09090B)
+    private let bgOverlay  = Color(hex: 0x27272A)
+    private let textPrimary = Color(hex: 0xFAFAFA)
+    private let textSecondary = Color(hex: 0xA1A1AA)
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Text("🔍 Barcode Found")
+                .font(.system(size: 20, weight: .bold))
+                .foregroundColor(textPrimary)
+                .padding(.top, 24)
+
+            VStack(spacing: 8) {
+                Text(entry.emoji ?? "🍱")
+                    .font(.system(size: 48))
+                
+                Text(entry.name)
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundColor(textPrimary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16)
+                
+                Text("\(entry.calories) kcal · P: \(Int(entry.protein))g · C: \(Int(entry.carbs))g · F: \(Int(entry.fat))g")
+                    .font(.system(size: 14))
+                    .foregroundColor(textSecondary)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity)
+            .background(bgSurface)
+            .cornerRadius(16)
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(bgOverlay))
+            .padding(.horizontal, 24)
+
+            VStack(spacing: 12) {
+                Button(action: onSave) {
+                    Text("Log Item")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(bgBase)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(cyanAccent)
+                        .cornerRadius(12)
+                }
+                
+                Button(action: onDismiss) {
+                    Text("Cancel")
+                        .font(.system(size: 15))
+                        .foregroundColor(textSecondary)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
+        }
+        .background(bgBase)
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+// MARK: - AVCaptureSession Camera Preview Bridge
+// ─────────────────────────────────────────────────────────────
+
+import AVFoundation
+
+struct UnifiedCameraPreviewRepresentable: UIViewControllerRepresentable {
     @Binding var isReferenceMode: Bool
-    let onImagePicked: (UIImage) -> Void
+    let onCapture: (UIImage) -> Void
+    let onBarcodeScanned: (String) -> Void
     let onCancel: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIViewController(context: Context) -> UIImagePickerController {
-        let picker = UIImagePickerController()
-        picker.sourceType = UIImagePickerController.isSourceTypeAvailable(sourceType) ? sourceType : .photoLibrary
-        picker.delegate = context.coordinator
-        
-        if sourceType == .camera {
-            // Create a custom overlay view for the camera preview
-            let overlay = UIView(frame: UIScreen.main.bounds)
-            overlay.backgroundColor = .clear
-            
-            // Reference Mode button styling matching Android design
-            let button = UIButton(type: .custom)
-            button.frame = CGRect(x: UIScreen.main.bounds.width - 160, y: 60, width: 140, height: 36)
-            button.layer.cornerRadius = 18
-            button.titleLabel?.font = .systemFont(ofSize: 11, weight: .bold)
-            
-            updateButton(button, isReferenceMode: isReferenceMode)
-            
-            let action = UIAction { _ in
-                isReferenceMode.toggle()
-                updateButton(button, isReferenceMode: isReferenceMode)
-            }
-            button.addAction(action, for: .touchUpInside)
-            overlay.addSubview(button)
-            
-            // Instruction banner overlay (matching Android layout and style)
-            let label = UILabel()
-            label.frame = CGRect(x: 20, y: 110, width: UIScreen.main.bounds.width - 40, height: 44)
-            label.numberOfLines = 0
-            label.textAlignment = .center
-            label.textColor = UIColor(red: 0.0, green: 0.83, blue: 0.83, alpha: 1.0) // CyanAccent #00D4D4
-            label.font = .systemFont(ofSize: 11, weight: .medium)
-            label.text = "💡 Place a credit card/standard card next to your food. We will auto-detect it to calculate real size in cm."
-            label.backgroundColor = UIColor.black.withAlphaComponent(0.75)
-            label.layer.cornerRadius = 10
-            label.layer.masksToBounds = true
-            label.isHidden = !isReferenceMode
-            overlay.addSubview(label)
-            
-            context.coordinator.instructionLabel = label
-            context.coordinator.referenceButton = button
-            
-            picker.cameraOverlayView = overlay
-        }
-        
-        return picker
+    func makeUIViewController(context: Context) -> UnifiedCameraController {
+        let controller = UnifiedCameraController()
+        controller.onCapture = onCapture
+        controller.onBarcodeScanned = onBarcodeScanned
+        controller.onCancel = onCancel
+        controller.isReferenceMode = isReferenceMode
+        return controller
     }
 
-    func updateUIViewController(_ vc: UIImagePickerController, context: Context) {
-        if let label = context.coordinator.instructionLabel, let button = context.coordinator.referenceButton {
-            label.isHidden = !isReferenceMode
-            updateButton(button, isReferenceMode: isReferenceMode)
+    func updateUIViewController(_ uiViewController: UnifiedCameraController, context: Context) {
+        uiViewController.isReferenceMode = isReferenceMode
+        uiViewController.updateOverlay()
+    }
+
+    class Coordinator: NSObject {
+        var parent: UnifiedCameraPreviewRepresentable
+        init(_ parent: UnifiedCameraPreviewRepresentable) { self.parent = parent }
+    }
+}
+
+class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsDelegate, AVCapturePhotoCaptureDelegate {
+    var onCapture: ((UIImage) -> Void)?
+    var onBarcodeScanned: ((String) -> Void)?
+    var onCancel: (() -> Void)?
+    
+    var isReferenceMode: Bool = false
+    
+    var captureSession: AVCaptureSession?
+    var previewLayer: AVCaptureVideoPreviewLayer?
+    var photoOutput: AVCapturePhotoOutput?
+    var metadataOutput: AVCaptureMetadataOutput?
+    
+    var instructionLabel: UILabel?
+    var referenceButton: UIButton?
+    
+    var hasScannedBarcode = false
+    
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        setupSession()
+        setupUI()
+    }
+    
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        hasScannedBarcode = false
+        if let session = captureSession, !session.isRunning {
+            DispatchQueue.global(qos: .userInitiated).async {
+                session.startRunning()
+            }
         }
     }
     
-    private func updateButton(_ button: UIButton, isReferenceMode: Bool) {
-        if isReferenceMode {
-            button.backgroundColor = UIColor(red: 0.0, green: 0.83, blue: 0.83, alpha: 1.0) // CyanAccent
-            button.setTitleColor(UIColor.black, for: .normal)
-            button.setTitle("📏 Calibrating", for: .normal)
-        } else {
-            button.backgroundColor = UIColor(red: 0.08, green: 0.08, blue: 0.1, alpha: 1.0) // BgSurface2
-            button.setTitleColor(UIColor(red: 0.63, green: 0.63, blue: 0.67, alpha: 1.0), for: .normal) // TextSecondary
-            button.setTitle("📏 Reference Mode", for: .normal)
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if let session = captureSession, session.isRunning {
+            session.stopRunning()
         }
     }
-
-    class Coordinator: NSObject, UINavigationControllerDelegate, UIImagePickerControllerDelegate {
-        let parent: ImagePickerView
-        weak var instructionLabel: UILabel?
-        weak var referenceButton: UIButton?
+    
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        previewLayer?.frame = view.bounds
+    }
+    
+    private func setupSession() {
+        let session = AVCaptureSession()
+        session.sessionPreset = .photo
+        self.captureSession = session
         
-        init(_ parent: ImagePickerView) { self.parent = parent }
-
-        func imagePickerController(_ picker: UIImagePickerController,
-                                   didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-            let img = (info[.editedImage] ?? info[.originalImage]) as? UIImage
-            if let img { parent.onImagePicked(img) }
+        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+              let input = try? AVCaptureDeviceInput(device: device) else { return }
+              
+        if session.canAddInput(input) {
+            session.addInput(input)
         }
-        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
-            parent.onCancel()
+        
+        let photoOut = AVCapturePhotoOutput()
+        if session.canAddOutput(photoOut) {
+            session.addOutput(photoOut)
+            self.photoOutput = photoOut
         }
+        
+        let metaOut = AVCaptureMetadataOutput()
+        if session.canAddOutput(metaOut) {
+            session.addOutput(metaOut)
+            metaOut.setMetadataObjectsDelegate(self, queue: DispatchQueue.main)
+            metaOut.metadataObjectTypes = [.ean8, .ean13, .pdf417, .qr, .upce, .code128]
+            self.metadataOutput = metaOut
+        }
+        
+        let preview = AVCaptureVideoPreviewLayer(session: session)
+        preview.videoGravity = .resizeAspectFill
+        preview.frame = view.bounds
+        view.layer.addSublayer(preview)
+        self.previewLayer = preview
+        
+        DispatchQueue.global(qos: .userInitiated).async {
+            session.startRunning()
+        }
+    }
+    
+    private func setupUI() {
+        let overlay = UIView(frame: view.bounds)
+        overlay.backgroundColor = .clear
+        overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(overlay)
+        
+        let shutterContainer = UIView()
+        shutterContainer.translatesAutoresizingMaskIntoConstraints = false
+        overlay.addSubview(shutterContainer)
+        
+        let shutterBtn = UIButton(type: .custom)
+        shutterBtn.translatesAutoresizingMaskIntoConstraints = false
+        shutterBtn.backgroundColor = UIColor(red: 0.0, green: 0.83, blue: 0.83, alpha: 1.0)
+        shutterBtn.layer.cornerRadius = 36
+        shutterBtn.setImage(UIImage(systemName: "camera.fill"), for: .normal)
+        shutterBtn.tintColor = UIColor(red: 0.04, green: 0.04, blue: 0.04, alpha: 1.0)
+        shutterBtn.addTarget(self, action: #selector(capturePhoto), for: .touchUpInside)
+        shutterContainer.addSubview(shutterBtn)
+        
+        let cancelBtn = UIButton(type: .system)
+        cancelBtn.translatesAutoresizingMaskIntoConstraints = false
+        cancelBtn.setTitle("Cancel", for: .normal)
+        cancelBtn.titleLabel?.font = .systemFont(ofSize: 16, weight: .bold)
+        cancelBtn.tintColor = .white
+        cancelBtn.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
+        overlay.addSubview(cancelBtn)
+        
+        let refBtn = UIButton(type: .custom)
+        refBtn.translatesAutoresizingMaskIntoConstraints = false
+        refBtn.layer.cornerRadius = 18
+        refBtn.titleLabel?.font = .systemFont(ofSize: 11, weight: .bold)
+        refBtn.addTarget(self, action: #selector(toggleReferenceMode), for: .touchUpInside)
+        overlay.addSubview(refBtn)
+        self.referenceButton = refBtn
+        
+        let label = UILabel()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.numberOfLines = 0
+        label.textAlignment = .center
+        label.textColor = UIColor(red: 0.0, green: 0.83, blue: 0.83, alpha: 1.0)
+        label.font = .systemFont(ofSize: 11, weight: .medium)
+        label.text = "💡 Place a credit card/standard card next to your food. We will auto-detect it to calculate real size in cm."
+        label.backgroundColor = UIColor.black.withAlphaComponent(0.75)
+        label.layer.cornerRadius = 10
+        label.layer.masksToBounds = true
+        label.isHidden = !isReferenceMode
+        overlay.addSubview(label)
+        self.instructionLabel = label
+        
+        NSLayoutConstraint.activate([
+            refBtn.topAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.topAnchor, constant: 16),
+            refBtn.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -16),
+            refBtn.widthAnchor.constraint(equalToConstant: 140),
+            refBtn.heightAnchor.constraint(equalToConstant: 36),
+            
+            label.topAnchor.constraint(equalTo: refBtn.bottomAnchor, constant: 12),
+            label.leadingAnchor.constraint(equalTo: overlay.leadingAnchor, constant: 20),
+            label.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -20),
+            label.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            
+            shutterContainer.bottomAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.bottomAnchor, constant: -32),
+            shutterContainer.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+            shutterContainer.widthAnchor.constraint(equalToConstant: 72),
+            shutterContainer.heightAnchor.constraint(equalToConstant: 72),
+            
+            shutterBtn.topAnchor.constraint(equalTo: shutterContainer.topAnchor),
+            shutterBtn.bottomAnchor.constraint(equalTo: shutterContainer.bottomAnchor),
+            shutterBtn.leadingAnchor.constraint(equalTo: shutterContainer.leadingAnchor),
+            shutterBtn.trailingAnchor.constraint(equalTo: shutterContainer.trailingAnchor),
+            
+            cancelBtn.centerYAnchor.constraint(equalTo: shutterContainer.centerYAnchor),
+            cancelBtn.leadingAnchor.constraint(equalTo: overlay.leadingAnchor, constant: 32)
+        ])
+        
+        updateOverlay()
+    }
+    
+    @objc private func capturePhoto() {
+        let settings = AVCapturePhotoSettings()
+        photoOutput?.capturePhoto(with: settings, delegate: self)
+    }
+    
+    @objc private func cancelTapped() {
+        onCancel?()
+    }
+    
+    @objc private func toggleReferenceMode() {
+        isReferenceMode.toggle()
+        updateOverlay()
+    }
+    
+    func updateOverlay() {
+        instructionLabel?.isHidden = !isReferenceMode
+        if isReferenceMode {
+            referenceButton?.backgroundColor = UIColor(red: 0.0, green: 0.83, blue: 0.83, alpha: 1.0)
+            referenceButton?.setTitleColor(.black, for: .normal)
+            referenceButton?.setTitle("📏 Calibrating", for: .normal)
+        } else {
+            referenceButton?.backgroundColor = UIColor(red: 0.08, green: 0.08, blue: 0.1, alpha: 1.0)
+            referenceButton?.setTitleColor(UIColor(red: 0.63, green: 0.63, blue: 0.67, alpha: 1.0), for: .normal)
+            referenceButton?.setTitle("📏 Reference Mode", for: .normal)
+        }
+    }
+    
+    func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection) {
+        guard !hasScannedBarcode,
+              let metadataObject = metadataObjects.first,
+              let readableObject = metadataObject as? AVMetadataMachineReadableCodeObject,
+              let barcodeValue = readableObject.stringValue else { return }
+              
+        hasScannedBarcode = true
+        
+        let generator = UIImpactFeedbackGenerator(style: .medium)
+        generator.impactOccurred()
+        
+        onBarcodeScanned?(barcodeValue)
+    }
+    
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+        guard error == nil, let data = photo.fileDataRepresentation(), let image = UIImage(data: data) else { return }
+        onCapture?(image)
     }
 }
 
