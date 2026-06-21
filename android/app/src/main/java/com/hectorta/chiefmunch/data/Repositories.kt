@@ -72,7 +72,7 @@ class FoodRepository(
     suspend fun fetchEmailIngestedEntries(token: String): List<FoodEntry> {
         val client = OkHttpClient()
         val request = Request.Builder()
-            .url("https://chiefmunch-email-worker.hectorta.workers.dev/fetch?token=$token")
+            .url("https://chiefmunch-email-worker.hectorta1989.workers.dev/fetch?token=$token")
             .build()
 
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {

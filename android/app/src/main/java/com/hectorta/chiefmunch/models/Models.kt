@@ -107,7 +107,8 @@ data class FoodEntry(
     val servingSizeGrams: Double? = null,
     val servingUnitOptions: List<ServingUnitOption> = emptyList(),
     val selectedServingUnit: String? = null,
-    val selectedServingQuantity: Double? = null
+    val selectedServingQuantity: Double? = null,
+    val confidence: Double? = null
 ) {
     val favoriteKey: String get() = "${name.lowercase()}|$calories"
 

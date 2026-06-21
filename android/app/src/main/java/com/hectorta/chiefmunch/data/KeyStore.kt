@@ -32,8 +32,23 @@ class KeyStore(context: Context) {
 
     // ── Typed shortcuts ────────────────────────────────────────────────
 
-    fun apiKey(provider: AIProvider): String?            = getKey(provider.apiKeyName)
+    fun apiKey(provider: AIProvider): String? {
+        val stored = getKey(provider.apiKeyName)
+        if (!stored.isNullOrBlank()) return stored
+        return null
+    }
     fun setApiKey(provider: AIProvider, key: String?)    = setKey(provider.apiKeyName, key)
+
+    fun resolveBaseUrlAndKey(provider: AIProvider): Pair<String, String?> {
+        val userKey = getKey(provider.apiKeyName)
+        if (!userKey.isNullOrBlank()) {
+            return Pair(customBaseUrl(provider) ?: provider.baseUrl, userKey)
+        }
+        if (provider == AIProvider.GEMINI) {
+            return Pair("https://chiefmunch-email-worker.hectorta1989.workers.dev/proxy", null)
+        }
+        return Pair(customBaseUrl(provider) ?: provider.baseUrl, null)
+    }
 
     fun customBaseUrl(provider: AIProvider): String?     = prefs.getString(BASE_PREFIX + provider.name, null)
     fun setCustomBaseUrl(provider: AIProvider, url: String?) {

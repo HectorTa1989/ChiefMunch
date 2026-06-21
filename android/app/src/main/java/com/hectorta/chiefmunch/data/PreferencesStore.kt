@@ -142,6 +142,22 @@ class PreferencesStore(private val context: Context) {
         ds.edit { it[Keys.BODY_FAT_ENTRIES] = json.encodeToString(ListSerializer(BodyFatEntry.serializer()), entries) }
     }
 
+    // ── Water Logs ────────────────────────────────────────────────────────
+    val waterLogs: Flow<Map<String, Int>> = ds.data.map { prefs ->
+        prefs[Keys.WATER_LOGS]?.let {
+            runCatching { json.decodeFromString<Map<String, Int>>(it) }.getOrNull()
+        } ?: emptyMap()
+    }
+    suspend fun setWaterLogs(logs: Map<String, Int>) {
+        ds.edit { it[Keys.WATER_LOGS] = json.encodeToString(
+            kotlinx.serialization.builtins.MapSerializer(
+                String.serializer(),
+                Int.serializer()
+            ),
+            logs
+        ) }
+    }
+
     // ── Coach chat ────────────────────────────────────────────────────────
     val chatHistory: Flow<List<ChatMessage>> = ds.data.map { prefs ->
         prefs[Keys.CHAT_HISTORY]?.let {
@@ -174,6 +190,16 @@ class PreferencesStore(private val context: Context) {
     // ── Feature 4: Zero-UI Email Ingestion ────────────────────────────────
     val emailSyncToken: Flow<String?>             = ds.data.map { it[Keys.EMAIL_SYNC_TOKEN] }
     suspend fun setEmailSyncToken(v: String)       { ds.edit { it[Keys.EMAIL_SYNC_TOKEN] = v } }
+
+    // ── Nutrient Database Keys ───────────────────────────────────────────
+    val usdaApiKey: Flow<String>                  = ds.data.map { it[Keys.USDA_API_KEY] ?: "DEMO_KEY" }
+    suspend fun setUsdaApiKey(v: String)          { ds.edit { it[Keys.USDA_API_KEY] = v } }
+
+    val fatsecretClientId: Flow<String>           = ds.data.map { it[Keys.FATSECRET_CLIENT_ID] ?: "" }
+    suspend fun setFatsecretClientId(v: String)   { ds.edit { it[Keys.FATSECRET_CLIENT_ID] = v } }
+
+    val fatsecretClientSecret: Flow<String>       = ds.data.map { it[Keys.FATSECRET_CLIENT_SECRET] ?: "" }
+    suspend fun setFatsecretClientSecret(v: String) { ds.edit { it[Keys.FATSECRET_CLIENT_SECRET] = v } }
 
     // ── Wipe ─────────────────────────────────────────────────────────────────
     suspend fun clearAll() { ds.edit { it.clear() } }
@@ -209,8 +235,12 @@ class PreferencesStore(private val context: Context) {
         val FAVORITE_KEYS                 = stringPreferencesKey("favorites")
         val WEIGHT_ENTRIES                = stringPreferencesKey("weightEntries")
         val BODY_FAT_ENTRIES              = stringPreferencesKey("bodyFatEntries")
+        val WATER_LOGS                    = stringPreferencesKey("waterLogs")
         val CHAT_HISTORY                  = stringPreferencesKey("coachChatHistory")
         val WIDGET_SNAPSHOT               = stringPreferencesKey("widget_snapshot_v1")
         val EMAIL_SYNC_TOKEN              = stringPreferencesKey("emailSyncToken")
+        val USDA_API_KEY                  = stringPreferencesKey("usdaApiKey")
+        val FATSECRET_CLIENT_ID           = stringPreferencesKey("fatsecretClientId")
+        val FATSECRET_CLIENT_SECRET       = stringPreferencesKey("fatsecretClientSecret")
     }
 }
