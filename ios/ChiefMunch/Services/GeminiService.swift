@@ -21,6 +21,7 @@ struct FoodAnalysis: Codable, Identifiable {
     let fiber: Double?
     let sodium: Double?
     let servingSizeGrams: Double?
+    let confidence: Double?
 
     // Not serialised — set after capture
     var capturedImage: UIImage? = nil
@@ -28,7 +29,7 @@ struct FoodAnalysis: Codable, Identifiable {
     var heightCm: Double? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case name, calories, protein, carbs, fat, emoji, sugar, fiber, sodium
+        case name, calories, protein, carbs, fat, emoji, sugar, fiber, sodium, confidence
         case servingSizeGrams = "serving_size_grams"
     }
 }
@@ -62,31 +63,58 @@ struct GeminiService {
 
     // ── Food analysis ─────────────────────────────────────────
 
-    static func analyzeFood(image: UIImage, widthCm: Double? = nil, heightCm: Double? = nil) async throws -> FoodAnalysis {
+    static func analyzeFood(
+        image: UIImage,
+        widthCm: Double? = nil,
+        heightCm: Double? = nil,
+        onProgress: @escaping (String) -> Void = { _ in }
+    ) async throws -> [FoodAnalysis] {
+        onProgress("Identifying items...")
+        let identifiedFoods = await RAGService.identifyImageFoods(image: image)
+        
+        onProgress("Querying databases...")
+        let ragContext: String
+        if !identifiedFoods.isEmpty {
+            let combinedQuery = identifiedFoods.joined(separator: ", ")
+            ragContext = await RAGService.performRag(description: combinedQuery)
+        } else {
+            ragContext = ""
+        }
+
         var prompt = foodAnalysisPrompt
         if let w = widthCm, let h = heightCm {
             prompt += String(format: "\n\nBased on reference object calibration, the main food item has approximate physical dimensions of: %.1f cm (width/longest side) x %.1f cm (height/shortest side). Use these dimensions to calibrate the volume, portion weight (in grams), and macro count of the food shown.", w, h)
         }
+        prompt += ragContext
+
+        onProgress("Estimating macros...")
         let imageData = image.jpegData(compressionQuality: 0.8)
         let raw = try await callAI(prompt: prompt, imageDataList: imageData.map { [$0] } ?? [])
         return try parseAnalysis(raw)
     }
 
-    static func analyzeFood(text description: String) async throws -> FoodAnalysis {
-        let prompt = textAnalysisPrompt(description)
+    static func analyzeFood(
+        text description: String,
+        onProgress: @escaping (String) -> Void = { _ in }
+    ) async throws -> [FoodAnalysis] {
+        onProgress("Querying databases...")
+        let ragContext = await RAGService.performRag(description: description)
+        let prompt = textAnalysisPrompt(description) + ragContext
+        
+        onProgress("Estimating macros...")
         let raw = try await callAI(prompt: prompt, imageDataList: [])
         return try parseAnalysis(raw)
     }
 
     // Feature 6: Batch recipe splitter — returns macros per 1/[portions] of the batch.
-    static func analyzeRecipe(ingredients: String, portions: Int) async throws -> FoodAnalysis {
+    static func analyzeRecipe(ingredients: String, portions: Int) async throws -> [FoodAnalysis] {
         let prompt = recipeSplitPrompt(ingredients, portions: max(1, portions))
         let raw = try await callAI(prompt: prompt, imageDataList: [])
         return try parseAnalysis(raw)
     }
 
     // Feature 2: Re-analyse a food image with restaurant context for higher accuracy.
-    static func analyzeImageWithContext(image: UIImage, restaurantName: String) async throws -> FoodAnalysis {
+    static func analyzeImageWithContext(image: UIImage, restaurantName: String) async throws -> [FoodAnalysis] {
         let prompt = foodAnalysisPrompt + "\n\n" + restaurantContextPrompt(restaurantName)
         let imageData = image.jpegData(compressionQuality: 0.8)
         let raw = try await callAI(prompt: prompt, imageDataList: imageData.map { [$0] } ?? [])
@@ -139,13 +167,27 @@ struct GeminiService {
             parts.append(["inline_data": ["mime_type": "image/jpeg", "data": data.base64EncodedString()]])
         }
 
+        // NOTE: Do NOT include responseMimeType="application/json" for multimodal image requests.
+        // Gemini rejects it for vision inputs — the prompt itself instructs JSON-only output.
         let body: [String: Any] = [
             "contents": [["parts": parts]],
-            "generationConfig": ["temperature": 0.1, "maxOutputTokens": 1024]
+            "generationConfig": [
+                "temperature": 0.1,
+                // Increased to handle multi-food analysis + RAG context without truncation
+                "maxOutputTokens": 4096
+            ]
         ]
 
-        let data = try await postJSON(url: url, body: body, headers: [:])
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let rawData = try await postJSON(url: url, body: body, headers: [:])
+        let json = try JSONSerialization.jsonObject(with: rawData) as? [String: Any]
+
+        // Surface Gemini API-level errors (e.g. invalid key, quota exceeded)
+        if let error = json?["error"] as? [String: Any],
+           let message = error["message"] as? String {
+            let code = error["code"] as? Int ?? 0
+            throw AnalysisError.httpError(code, message)
+        }
+
         guard let text = (((json?["candidates"] as? [[String: Any]])?.first?["content"] as? [String: Any])?["parts"] as? [[String: Any]])?.first?["text"] as? String
         else { throw AnalysisError.noContent }
         return text
@@ -168,7 +210,7 @@ struct GeminiService {
         let body: [String: Any] = [
             "model": model,
             "messages": [["role": "user", "content": contentParts]],
-            "max_tokens": 1024,
+            "max_tokens": 4096,
             "temperature": 0.1
         ]
 
@@ -231,11 +273,16 @@ struct GeminiService {
 
     // ── Parse ─────────────────────────────────────────────────
 
-    static func parseAnalysis(_ raw: String) throws -> FoodAnalysis {
+    struct FoodAnalysisResponse: Codable {
+        let items: [FoodAnalysis]
+    }
+
+    static func parseAnalysis(_ raw: String) throws -> [FoodAnalysis] {
         var clean = raw
             .replacingOccurrences(of: "```json", with: "")
             .replacingOccurrences(of: "```", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",\\s*([}\\]])", with: "$1", options: .regularExpression)
 
         // Extract JSON object if there's surrounding text
         if let start = clean.range(of: "{"), let end = clean.range(of: "}", options: .backwards) {
@@ -244,20 +291,97 @@ struct GeminiService {
 
         guard let data = clean.data(using: .utf8) else { throw AnalysisError.parseError("Cannot encode string") }
         do {
-            return try JSONDecoder().decode(FoodAnalysis.self, from: data)
+            let res = try JSONDecoder().decode(FoodAnalysisResponse.self, from: data)
+            return res.items
         } catch {
-            throw AnalysisError.parseError(error.localizedDescription)
+            // Regex-based fallback parser for malformed or truncated JSON
+            print("Standard JSON parsing failed, trying Swift regex fallback: \(error)")
+            
+            var list: [FoodAnalysis] = []
+            
+            // Find all { } blocks
+            guard let regex = try? NSRegularExpression(pattern: "\\{[^}]*\\}", options: []) else {
+                throw AnalysisError.parseError("Fallback regex init failed")
+            }
+            let nsString = clean as NSString
+            let matches = regex.matches(in: clean, options: [], range: NSRange(location: 0, length: nsString.length))
+            
+            for match in matches {
+                let block = nsString.substring(with: match.range)
+                
+                let helper = { (pattern: String) -> String? in
+                    guard let blockRegex = try? NSRegularExpression(pattern: pattern, options: []) else { return nil }
+                    let nsBlock = block as NSString
+                    let results = blockRegex.matches(in: block, options: [], range: NSRange(location: 0, length: nsBlock.length))
+                    guard let itemMatch = results.first, itemMatch.numberOfRanges > 1 else { return nil }
+                    return nsBlock.substring(with: itemMatch.range(at: 1))
+                }
+                
+                let name = helper("\"name\"\\s*:\\s*\"([^\"]*)\"")
+                if name == nil || name?.lowercased() == "food item name" { continue }
+                
+                let calories = helper("\"calories\"\\s*:\\s*(\\d+)").flatMap(Int.init) ?? 0
+                let protein = helper("\"protein\"\\s*:\\s*([\\d.]+)").flatMap(Double.init) ?? 0.0
+                let carbs = helper("\"carbs\"\\s*:\\s*([\\d.]+)").flatMap(Double.init) ?? 0.0
+                let fat = helper("\"fat\"\\s*:\\s*([\\d.]+)").flatMap(Double.init) ?? 0.0
+                let emoji = helper("\"emoji\"\\s*:\\s*\"([^\"]*)\"")
+                let sugar = helper("\"sugar\"\\s*:\\s*([\\d.]+)").flatMap(Double.init)
+                let fiber = helper("\"fiber\"\\s*:\\s*([\\d.]+)").flatMap(Double.init)
+                let sodium = helper("\"sodium\"\\s*:\\s*([\\d.]+)").flatMap(Double.init)
+                let servingSizeGrams = helper("\"serving_size_grams\"\\s*:\\s*([\\d.]+)").flatMap(Double.init)
+                let confidence = helper("\"confidence\"\\s*:\\s*([\\d.]+)").flatMap(Double.init)
+                
+                list.append(
+                    FoodAnalysis(
+                        name: name ?? "Unknown Food",
+                        calories: calories,
+                        protein: protein,
+                        carbs: carbs,
+                        fat: fat,
+                        emoji: emoji,
+                        sugar: sugar,
+                        fiber: fiber,
+                        sodium: sodium,
+                        servingSizeGrams: servingSizeGrams,
+                        confidence: confidence
+                    )
+                )
+            }
+            
+            if !list.isEmpty {
+                return list
+            }
+            
+            throw AnalysisError.parseError("Could not parse any items from response: \(clean)")
         }
     }
 
     // ── Prompts ───────────────────────────────────────────────
 
     static let foodAnalysisPrompt = """
-    Analyze this food image and return ONLY a JSON object (no markdown, no explanation):
-    {"name":"Food Name","calories":350,"protein":25.0,"carbs":40.0,"fat":8.0,"emoji":"🍱","sugar":5.0,"fiber":3.0,"sodium":450.0,"serving_size_grams":280.0}
+    Analyze this food image. If there are multiple distinct food items in the image, identify and estimate nutrients for each item separately.
+    Return ONLY a JSON object with an "items" array (no markdown, no explanation):
+    {
+      "items": [
+        {
+          "name": "Food item name",
+          "calories": 350,
+          "protein": 25.0,
+          "carbs": 40.0,
+          "fat": 8.0,
+          "emoji": "🍱",
+          "sugar": 5.0,
+          "fiber": 3.0,
+          "sodium": 450.0,
+          "serving_size_grams": 280.0,
+          "confidence": 0.95
+        }
+      ]
+    }
     Rules:
     - calories is an integer; all other numbers are doubles
-    - Estimate for the full visible portion shown
+    - confidence must be a double between 0.0 and 1.0 representing your estimate's confidence level based on image clarity and item identifiability
+    - Estimate for the full visible portion of each item shown
     - emoji must be a single food-related emoji
     - Use null for fields you cannot estimate
     """
@@ -265,9 +389,28 @@ struct GeminiService {
     static func textAnalysisPrompt(_ text: String) -> String {
         """
         The user described this food/meal: "\(text)"
-        Return ONLY a JSON object (no markdown, no explanation):
-        {"name":"Food Name","calories":350,"protein":25.0,"carbs":40.0,"fat":8.0,"emoji":"🍱","sugar":5.0,"fiber":3.0,"sodium":450.0,"serving_size_grams":280.0}
-        Estimate for a typical single serving. All macros in grams.
+        Identify and estimate nutrients for each distinct food item separately.
+        Return ONLY a JSON object with an "items" array (no markdown, no explanation):
+        {
+          "items": [
+            {
+              "name": "Food item name",
+              "calories": 350,
+              "protein": 25.0,
+              "carbs": 40.0,
+              "fat": 8.0,
+              "emoji": "🍱",
+              "sugar": 5.0,
+              "fiber": 3.0,
+              "sodium": 450.0,
+              "serving_size_grams": 280.0,
+              "confidence": 0.95
+            }
+          ]
+        }
+        Rules:
+        - confidence must be a double between 0.0 and 1.0 representing your estimate's confidence level based on details provided
+        - Estimate for a typical single serving of each item. All macros in grams.
         """
     }
 
@@ -279,9 +422,26 @@ struct GeminiService {
         Number of portions (servings) this batch makes: \(portions)
 
         Calculate the TOTAL macros for the whole batch first, then divide by \(portions) to get per-serving macros.
-        Return ONLY a JSON object for ONE portion (no markdown, no explanation):
-        {"name":"Recipe name (e.g. Homemade Chili)","calories":420,"protein":35.0,"carbs":42.0,"fat":12.0,"emoji":"🍲","sugar":6.0,"fiber":8.0,"sodium":820.0,"serving_size_grams":320.0}
+        Return ONLY a JSON object with a single portion wrapped in the "items" array (no markdown, no explanation):
+        {
+          "items": [
+            {
+              "name": "Recipe name (e.g. Homemade Chili)",
+              "calories": 420,
+              "protein": 35.0,
+              "carbs": 42.0,
+              "fat": 12.0,
+              "emoji": "🍲",
+              "sugar": 6.0,
+              "fiber": 8.0,
+              "sodium": 820.0,
+              "serving_size_grams": 320.0,
+              "confidence": 0.95
+            }
+          ]
+        }
         All values are for 1/\(portions) of the entire batch.
+        confidence must be a double between 0.0 and 1.0 representing confidence.
         """
     }
 
@@ -289,11 +449,28 @@ struct GeminiService {
     static func restaurantContextPrompt(_ restaurantName: String) -> String {
         """
         This food photo was taken at or ordered from: \(restaurantName)
-        Using your knowledge of \(restaurantName)'s menu, refine the nutritional estimate.
-        Cross-reference visible food with likely menu items at \(restaurantName).
-        Return ONLY a refined JSON object (no markdown, no explanation):
-        {"name":"Specific menu item name at \(restaurantName)","calories":680,"protein":38.0,"carbs":72.0,"fat":22.0,"emoji":"🌯","sugar":8.0,"fiber":5.0,"sodium":1240.0,"serving_size_grams":450.0}
+        Using your knowledge of \(restaurantName)'s menu, refine the nutritional estimates for each item.
+        Cross-reference visible food items with likely menu items at \(restaurantName).
+        Return ONLY a refined JSON object with an "items" array (no markdown, no explanation):
+        {
+          "items": [
+            {
+              "name": "Specific menu item name at \(restaurantName)",
+              "calories": 680,
+              "protein": 38.0,
+              "carbs": 72.0,
+              "fat": 22.0,
+              "emoji": "🌯",
+              "sugar": 8.0,
+              "fiber": 5.0,
+              "sodium": 1240.0,
+              "serving_size_grams": 450.0,
+              "confidence": 0.95
+            }
+          ]
+        }
         Prefer official nutritional data for \(restaurantName) when known.
+        confidence must be a double between 0.0 and 1.0 representing confidence.
         """
     }
 }
@@ -389,7 +566,8 @@ extension FoodAnalysis {
             sugar:             sugar.map  { $0 * multiplier },
             fiber:             fiber.map  { $0 * multiplier },
             sodium:            sodium.map { $0 * multiplier },
-            servingSizeGrams:  servingSizeGrams.map { $0 * multiplier }
+            servingSizeGrams:  servingSizeGrams.map { $0 * multiplier },
+            confidence:        confidence
         )
     }
 }

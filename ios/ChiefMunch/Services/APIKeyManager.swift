@@ -79,19 +79,45 @@ enum AIProviderSettings {
     }
 
     static var currentBaseURL: String {
-        get { UserDefaults.standard.string(forKey: "customBaseURL_\(currentProvider.rawValue)") ?? currentProvider.baseURL }
+        get {
+            if let custom = UserDefaults.standard.string(forKey: "customBaseURL_\(currentProvider.rawValue)"), !custom.isEmpty {
+                return custom
+            }
+            if currentProvider == .gemini && !isUserAPIKey {
+                return "https://chiefmunch-email-worker.hectorta1989.workers.dev/proxy"
+            }
+            return currentProvider.baseURL
+        }
     }
 
-    static var currentAPIKey: String? { apiKey(for: currentProvider) }
+    static var currentAPIKey: String? {
+        if currentProvider == .gemini && !isUserAPIKey {
+            return nil
+        }
+        return apiKey(for: currentProvider)
+    }
+
+    static var isUserAPIKey: Bool {
+        UserDefaults.standard.bool(forKey: "isUserAPIKey_\(currentProvider.rawValue)")
+    }
 
     static func apiKey(for provider: AIProvider) -> String? {
-        KeychainHelper.load(key: "apikey_\(provider.rawValue)")
+        if let storedKey = KeychainHelper.load(key: "apikey_\(provider.rawValue)"), !storedKey.isEmpty {
+            return storedKey
+        }
+        return nil
     }
 
-    static func setAPIKey(_ key: String?, for provider: AIProvider) {
+    static func setAPIKey(_ key: String?, for provider: AIProvider, isUserProvided: Bool = true) {
         let k = "apikey_\(provider.rawValue)"
-        if let key, !key.isEmpty { KeychainHelper.save(key: k, value: key) }
-        else { KeychainHelper.delete(key: k) }
+        let userKeyFlag = "isUserAPIKey_\(provider.rawValue)"
+        if let key, !key.isEmpty {
+            KeychainHelper.save(key: k, value: key)
+            UserDefaults.standard.set(isUserProvided, forKey: userKeyFlag)
+        } else {
+            KeychainHelper.delete(key: k)
+            UserDefaults.standard.removeObject(forKey: userKeyFlag)
+        }
     }
 }
 
@@ -152,7 +178,7 @@ struct APIKeyManager {
               let key = plist["GEMINI_API_KEY"] as? String,
               key != "YOUR_API_KEY_HERE"
         else { return }
-        AIProviderSettings.setAPIKey(key, for: .gemini)
+        AIProviderSettings.setAPIKey(key, for: .gemini, isUserProvided: false)
     }
 }
 
