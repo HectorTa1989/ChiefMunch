@@ -61,6 +61,9 @@ struct GeminiService {
     // MARK: Shared singleton for ChatStore
     static let shared = GeminiServiceInstance()
 
+    // Easy toggle to switch primary provider back to Gemini
+    static let useOpenRouterPrimary = true
+
     // ── Food analysis ─────────────────────────────────────────
 
     static func analyzeFood(
@@ -131,16 +134,61 @@ struct GeminiService {
     // ── AI routing ────────────────────────────────────────────
 
     private static func callAI(prompt: String, imageDataList: [Data]) async throws -> String {
-        let provider = AIProviderSettings.currentProvider
-        let model    = AIProviderSettings.currentModel
-        let apiKey   = AIProviderSettings.currentAPIKey
-        let baseURL  = AIProviderSettings.currentBaseURL
+        if useOpenRouterPrimary {
+            print("GeminiService: Attempting primary food analysis using OpenRouter (meta-llama/llama-3.2-11b-vision-instruct:free)...")
+            let orProvider = AIProvider.openrouter
+            let orModel = "meta-llama/llama-3.2-11b-vision-instruct:free"
+            let orBaseURL = orProvider.baseURL
+            let orKey = AIProviderSettings.apiKey(for: orProvider)
+            
+            do {
+                return try await dispatch(
+                    provider: orProvider, model: orModel,
+                    baseURL: orBaseURL, apiKey: orKey,
+                    prompt: prompt, imageDataList: imageDataList
+                )
+            } catch {
+                print("GeminiService: OpenRouter primary analysis failed (\(error.localizedDescription)). Falling back to Gemini...")
+                
+                // Resolve Gemini settings
+                let gemModel: String
+                let gemBaseURL: String
+                let gemKey: String?
+                
+                if AIProviderSettings.currentProvider == .gemini {
+                    gemModel = AIProviderSettings.currentModel
+                    gemBaseURL = AIProviderSettings.currentBaseURL
+                    gemKey = AIProviderSettings.currentAPIKey
+                } else {
+                    gemModel = "gemini-2.5-flash"
+                    let hasGemKey = AIProviderSettings.apiKey(for: .gemini) != nil
+                    if hasGemKey {
+                        gemBaseURL = AIProvider.gemini.baseURL
+                        gemKey = AIProviderSettings.apiKey(for: .gemini)
+                    } else {
+                        gemBaseURL = "https://chiefmunch-email-worker.hectorta1989.workers.dev/proxy"
+                        gemKey = nil
+                    }
+                }
+                
+                return try await dispatch(
+                    provider: .gemini, model: gemModel,
+                    baseURL: gemBaseURL, apiKey: gemKey,
+                    prompt: prompt, imageDataList: imageDataList
+                )
+            }
+        } else {
+            let provider = AIProviderSettings.currentProvider
+            let model    = AIProviderSettings.currentModel
+            let apiKey   = AIProviderSettings.currentAPIKey
+            let baseURL  = AIProviderSettings.currentBaseURL
 
-        return try await dispatch(
-            provider: provider, model: model,
-            baseURL: baseURL, apiKey: apiKey,
-            prompt: prompt, imageDataList: imageDataList
-        )
+            return try await dispatch(
+                provider: provider, model: model,
+                baseURL: baseURL, apiKey: apiKey,
+                prompt: prompt, imageDataList: imageDataList
+            )
+        }
     }
 
     static func dispatch(

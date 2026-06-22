@@ -46,6 +46,10 @@ class FoodAnalysisService(
     private val json = Json { ignoreUnknownKeys = true }
 
     companion object {
+        // Easy toggle to switch primary provider back to Gemini
+        const val USE_OPENROUTER_PRIMARY = true
+        private const val OPENROUTER_PRIMARY_MODEL = "meta-llama/llama-3.2-11b-vision-instruct:free"
+
         val defaultClient: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
@@ -229,17 +233,42 @@ class FoodAnalysisService(
     // ── Provider routing ───────────────────────────────────────────────
 
     private suspend fun callProvider(prompt: String, imageBytes: ByteArray?): String {
-        val providerName = prefs.selectedAIProvider.first() ?: AIProvider.GEMINI.name
-        val provider = runCatching {
-            AIProvider.valueOf(providerName.uppercase().replace(" ", "_").replace("-", "_"))
-        }.getOrDefault(AIProvider.GEMINI)
-        val model        = prefs.selectedAIModel.first() ?: provider.models.firstOrNull() ?: "gemini-2.5-flash"
-        val (baseUrl, apiKey) = keyStore.resolveBaseUrlAndKey(provider)
+        if (USE_OPENROUTER_PRIMARY) {
+            android.util.Log.d("FoodAnalysisService", "Attempting primary food analysis using OpenRouter ($OPENROUTER_PRIMARY_MODEL)...")
+            val (orBaseUrl, orApiKey) = keyStore.resolveBaseUrlAndKey(AIProvider.OPENROUTER)
+            
+            try {
+                return callOpenAICompatible(orBaseUrl, AIProvider.OPENROUTER, OPENROUTER_PRIMARY_MODEL, orApiKey, prompt, imageBytes)
+            } catch (e: Exception) {
+                android.util.Log.w("FoodAnalysisService", "OpenRouter primary food analysis failed (${e.message}). Falling back to Gemini...")
+                
+                val providerName = prefs.selectedAIProvider.first() ?: AIProvider.GEMINI.name
+                val currentProvider = runCatching {
+                    AIProvider.valueOf(providerName.uppercase().replace(" ", "_").replace("-", "_"))
+                }.getOrDefault(AIProvider.GEMINI)
+                
+                val (gemBaseUrl, gemApiKey) = keyStore.resolveBaseUrlAndKey(AIProvider.GEMINI)
+                val gemModel = if (currentProvider == AIProvider.GEMINI) {
+                    prefs.selectedAIModel.first() ?: "gemini-2.5-flash"
+                } else {
+                    "gemini-2.5-flash"
+                }
+                
+                return callGemini(gemBaseUrl, gemModel, gemApiKey, prompt, imageBytes)
+            }
+        } else {
+            val providerName = prefs.selectedAIProvider.first() ?: AIProvider.GEMINI.name
+            val provider = runCatching {
+                AIProvider.valueOf(providerName.uppercase().replace(" ", "_").replace("-", "_"))
+            }.getOrDefault(AIProvider.GEMINI)
+            val model        = prefs.selectedAIModel.first() ?: provider.models.firstOrNull() ?: "gemini-2.5-flash"
+            val (baseUrl, apiKey) = keyStore.resolveBaseUrlAndKey(provider)
 
-        return when (provider) {
-            AIProvider.GEMINI       -> callGemini(baseUrl, model, apiKey, prompt, imageBytes)
-            AIProvider.ANTHROPIC    -> callAnthropic(baseUrl, model, apiKey ?: error("No Anthropic key"), prompt, imageBytes)
-            else                    -> callOpenAICompatible(baseUrl, provider, model, apiKey, prompt, imageBytes)
+            return when (provider) {
+                AIProvider.GEMINI       -> callGemini(baseUrl, model, apiKey, prompt, imageBytes)
+                AIProvider.ANTHROPIC    -> callAnthropic(baseUrl, model, apiKey ?: error("No Anthropic key"), prompt, imageBytes)
+                else                    -> callOpenAICompatible(baseUrl, provider, model, apiKey, prompt, imageBytes)
+            }
         }
     }
 
