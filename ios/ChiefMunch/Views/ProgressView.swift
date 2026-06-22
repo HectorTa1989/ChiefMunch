@@ -14,6 +14,7 @@ struct ProgressInsightsView: View {
     @State private var selectedRange: ProgressTimeRange = .m1
     @State private var showLogWeight = false
     @State private var showLogBodyFat = false
+    @State private var showWeightHistory = false
     @State private var newWeightStr = ""
     @State private var newBodyFatStr = ""
 
@@ -97,7 +98,8 @@ struct ProgressInsightsView: View {
                         goalWeight:    goalWeightStr,
                         entryCount:    weightStore.entries.count,
                         unit:          useMetric ? "kg" : "lb",
-                        onLogWeight:   { showLogWeight = true }
+                        onLogWeight:   { showLogWeight = true },
+                        onTapHistory:  { showWeightHistory = true }
                     )
 
                     Spacer().frame(height: 12)
@@ -117,6 +119,9 @@ struct ProgressInsightsView: View {
             LogWeightSheet(useMetric: useMetric) { kg in
                 weightStore.add(WeightEntry(weightKg: kg))
             }
+        }
+        .sheet(isPresented: $showWeightHistory) {
+            WeightHistorySheet(useMetric: useMetric)
         }
     }
 }
@@ -180,6 +185,83 @@ private struct LogWeightSheet: View {
         }
         .background(Color(hex: 0x0C0C0F))
         .presentationDetents([.medium])
+    }
+}
+
+private struct WeightHistorySheet: View {
+    @Environment(WeightStore.self) private var weightStore
+    let useMetric: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    private var sortedEntries: [WeightEntry] {
+        weightStore.entries.sorted(by: { $0.date > $1.date })
+    }
+
+    private func formatDate(_ date: Date) -> String {
+        let fmt = DateFormatter()
+        fmt.dateStyle = .medium
+        fmt.timeStyle = .short
+        return fmt.string(from: date)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Color(hex: 0x09090B).ignoresSafeArea()
+                
+                if sortedEntries.isEmpty {
+                    Text("No weight entries yet")
+                        .foregroundColor(Color(hex: 0x52525B))
+                        .font(.system(size: 16))
+                } else {
+                    List {
+                        ForEach(sortedEntries) { entry in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(useMetric ? String(format: "%.1f kg", entry.weightKg) : String(format: "%.1f lb", entry.weightLbs))
+                                        .font(.system(size: 16, weight: .bold))
+                                        .foregroundColor(Color(hex: 0xFAFAFA))
+                                    Text(formatDate(entry.date))
+                                        .font(.system(size: 12))
+                                        .foregroundColor(Color(hex: 0xA1A1AA))
+                                }
+                                Spacer()
+                                Button {
+                                    weightStore.delete(entry)
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .foregroundColor(.red)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .listRowBackground(Color(hex: 0x0C0C0F))
+                            .listRowSeparatorTint(Color(hex: 0x27272A))
+                        }
+                        .onDelete { indexSet in
+                            for index in indexSet {
+                                let entry = sortedEntries[index]
+                                weightStore.delete(entry)
+                            }
+                        }
+                    }
+                    .scrollContentBackground(.hidden)
+                    .background(Color(hex: 0x09090B))
+                }
+            }
+            .navigationTitle("Weight History")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(Color(hex: 0x0C0C0F), for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                    .foregroundColor(Color(hex: 0x00D4D4))
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 

@@ -9,12 +9,18 @@ import com.hectorta.chiefmunch.services.ai.FoodAnalysisService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.*
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import java.io.ByteArrayOutputStream
 
 // ─────────────────────────────────────────────────────────────
 // USDA API Service
@@ -230,31 +236,81 @@ object RAGService {
     }
 
     /**
-     * Build RAG context from databases. Returns a markdown prompt inject string.
+     * Resizes image bytes to a maximum dimension of maxDim for fast network transmission.
      */
-    suspend fun performRag(
-        description: String,
-        prefs: PreferencesStore,
-        keyStore: KeyStore,
-        foodAnalysis: FoodAnalysisService
-    ): String {
-        val terms = extractSearchTerms(description, prefs, keyStore, foodAnalysis)
+    private fun resizeImage(imageBytes: ByteArray, maxDim: Int): ByteArray {
+        return try {
+            val options = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, options)
+            var width = options.outWidth
+            var height = options.outHeight
+
+            if (width <= maxDim && height <= maxDim) {
+                return imageBytes
+            }
+
+            val scale = Math.min(maxDim.toFloat() / width, maxDim.toFloat() / height)
+            val targetWidth = (width * scale).toInt()
+            val targetHeight = (height * scale).toInt()
+
+            options.inJustDecodeBounds = false
+            // Find appropriate inSampleSize to save memory during decode
+            var sampleSize = 1
+            while (width / (sampleSize * 2) >= targetWidth && height / (sampleSize * 2) >= targetHeight) {
+                sampleSize *= 2
+            }
+            options.inSampleSize = sampleSize
+
+            val bitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, options) ?: return imageBytes
+            val scaledBitmap = Bitmap.createScaledBitmap(bitmap, targetWidth, targetHeight, true)
+            if (scaledBitmap != bitmap) {
+                bitmap.recycle()
+            }
+            val outStream = ByteArrayOutputStream()
+            scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 60, outStream)
+            val result = outStream.toByteArray()
+            scaledBitmap.recycle()
+            result
+        } catch (e: Exception) {
+            Log.e("RAGService", "Failed to resize image: ${e.message}")
+            imageBytes
+        }
+    }
+
+    /**
+     * Fast variant: accepts pre-identified food terms (skips the AI term-extraction call)
+     * and fetches USDA/FatSecret for all terms in parallel using a coroutine TaskGroup (async/awaitAll).
+     */
+    suspend fun performRagFast(
+        terms: List<String>,
+        prefs: PreferencesStore
+    ): String = coroutineScope {
         val usdaKey = prefs.usdaApiKey.first()
         val fsId = prefs.fatsecretClientId.first()
         val fsSec = prefs.fatsecretClientSecret.first()
 
-        val sb = StringBuilder()
+        // Launch all searches in parallel
+        val deferredList = mutableListOf<kotlinx.coroutines.Deferred<String>>()
         for (term in terms.take(3)) {
-            val usdaResult = UsdaService.search(term, usdaKey)
-            if (usdaResult.isNotEmpty()) sb.append(usdaResult)
-
+            deferredList.add(async(Dispatchers.IO) {
+                UsdaService.search(term, usdaKey)
+            })
             if (fsId.isNotEmpty() && fsSec.isNotEmpty()) {
-                val fsResult = FatSecretService.search(term, fsId, fsSec)
-                if (fsResult.isNotEmpty()) sb.append(fsResult)
+                deferredList.add(async(Dispatchers.IO) {
+                    FatSecretService.search(term, fsId, fsSec)
+                })
             }
         }
 
-        // Feature: Personal RAG Memory
+        val dbResults = deferredList.awaitAll()
+        val sb = StringBuilder()
+        dbResults.forEach {
+            if (it.isNotEmpty()) sb.append(it)
+        }
+
+        // Local Personal history matches (no network, very fast)
         val userHistory = prefs.foodEntries.first()
         val historyMatches = mutableListOf<String>()
         for (term in terms) {
@@ -291,7 +347,20 @@ object RAGService {
             ""
         }
 
-        return baseRag + historyContext
+        baseRag + historyContext
+    }
+
+    /**
+     * Build RAG context from databases. Returns a markdown prompt inject string.
+     */
+    suspend fun performRag(
+        description: String,
+        prefs: PreferencesStore,
+        keyStore: KeyStore,
+        foodAnalysis: FoodAnalysisService
+    ): String {
+        val terms = extractSearchTerms(description, prefs, keyStore, foodAnalysis)
+        return performRagFast(terms, prefs)
     }
 
     /**
@@ -307,7 +376,9 @@ object RAGService {
                 Return ONLY a JSON array of strings (e.g. ["pepperoni pizza", "greek salad"]). No markdown, no explanation.
             """.trimIndent()
             
-            val raw = foodAnalysis.callProviderInternal(prompt, imageBytes)
+            // Downscale image to max 512px side for fast network transmission (we only need text names)
+            val optimizedBytes = resizeImage(imageBytes, 512)
+            val raw = foodAnalysis.callProviderInternal(prompt, optimizedBytes)
             val clean = raw.replace(Regex("```json\\s*"), "")
                 .replace(Regex("```\\s*"), "").trim()
             val array = Json.parseToJsonElement(clean).jsonArray
@@ -317,4 +388,5 @@ object RAGService {
             return emptyList()
         }
     }
+
 }

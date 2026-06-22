@@ -1,6 +1,14 @@
 import Foundation
 import UIKit
 
+// UIImage convenience resize used by identifyImageFoods to reduce payload size
+private extension UIImage {
+    func resized(to size: CGSize) -> UIImage {
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { _ in self.draw(in: CGRect(origin: .zero, size: size)) }
+    }
+}
+
 // ─────────────────────────────────────────────────────────────
 // USDA API Service
 // ─────────────────────────────────────────────────────────────
@@ -204,25 +212,32 @@ struct RAGService {
         return terms.isEmpty ? [description] : terms
     }
     
-    static func performRag(description: String) async -> String {
-        let terms = await extractSearchTerms(description: description)
+    // Fast variant: accepts pre-identified food terms (skips the AI term-extraction call)
+    // and fetches USDA/FatSecret for all terms in parallel using a TaskGroup.
+    static func performRagFast(terms: [String]) async -> String {
         let usdaKey = UserDefaults.standard.string(forKey: "usdaApiKey") ?? "DEMO_KEY"
-        let fsId = UserDefaults.standard.string(forKey: "fatsecretClientId") ?? ""
-        let fsSec = UserDefaults.standard.string(forKey: "fatsecretClientSecret") ?? ""
-        
-        var sb = ""
-        for term in terms.prefix(3) {
-            if let usdaResult = try? await USDAService.search(query: term, apiKey: usdaKey), !usdaResult.isEmpty {
-                sb += usdaResult
-            }
-            if !fsId.isEmpty && !fsSec.isEmpty {
-                if let fsResult = try? await FatSecretService.search(query: term, clientId: fsId, clientSecret: fsSec), !fsResult.isEmpty {
-                    sb += fsResult
+        let fsId    = UserDefaults.standard.string(forKey: "fatsecretClientId") ?? ""
+        let fsSec   = UserDefaults.standard.string(forKey: "fatsecretClientSecret") ?? ""
+
+        // Parallel fetches — one task per (term × source)
+        var dbResults: [String] = []
+        await withTaskGroup(of: String.self) { group in
+            for term in terms.prefix(3) {
+                group.addTask {
+                    (try? await USDAService.search(query: term, apiKey: usdaKey)) ?? ""
+                }
+                if !fsId.isEmpty && !fsSec.isEmpty {
+                    group.addTask {
+                        (try? await FatSecretService.search(query: term, clientId: fsId, clientSecret: fsSec)) ?? ""
+                    }
                 }
             }
+            for await result in group where !result.isEmpty {
+                dbResults.append(result)
+            }
         }
-        
-        // Personal RAG Context Memory
+
+        // Personal RAG: local history lookup (no network — fast)
         var historyMatches: [String] = []
         if let data = UserDefaults.standard.data(forKey: "chiefmunch_food_entries"),
            let foodEntries = try? JSONDecoder().decode([FoodEntry].self, from: data) {
@@ -231,35 +246,43 @@ struct RAGService {
                 if !matches.isEmpty {
                     let grouped = Dictionary(grouping: matches, by: { $0.name.lowercased() })
                     for (name, entryList) in grouped.prefix(2) {
-                        let count = entryList.count
+                        let count  = entryList.count
                         let avgCal = Int(entryList.map { Double($0.calories) }.reduce(0, +) / Double(count))
                         let avgProt = entryList.map { $0.protein }.reduce(0, +) / Double(count)
-                        let avgCarb = entryList.map { $0.carbs }.reduce(0, +) / Double(count)
-                        let avgFat = entryList.map { $0.fat }.reduce(0, +) / Double(count)
+                        let avgCarb = entryList.map { $0.carbs   }.reduce(0, +) / Double(count)
+                        let avgFat  = entryList.map { $0.fat     }.reduce(0, +) / Double(count)
                         let avgSizes = entryList.compactMap { $0.servingSizeGrams }
-                        let avgSize = avgSizes.isEmpty ? nil : avgSizes.reduce(0, +) / Double(avgSizes.count)
-                        let emoji = entryList.first(where: { !($0.emoji ?? "").isEmpty })?.emoji ?? "🍽️"
-                        
-                        let sizeStr = avgSize != nil ? String(format: ", serving size: %.1f g", avgSize!) : ""
-                        let itemStr = String(format: "- %@ %@: %d kcal, P: %.1f g, C: %.1f g, F: %.1f g%@ (Logged %d time%@)",
-                                             emoji, name, avgCal, avgProt, avgCarb, avgFat, sizeStr, count, count > 1 ? "s" : "")
-                        historyMatches.append(itemStr)
+                        let avgSize  = avgSizes.isEmpty ? nil : avgSizes.reduce(0, +) / Double(avgSizes.count)
+                        let emoji    = entryList.first(where: { !($0.emoji ?? "").isEmpty })?.emoji ?? "🍽️"
+                        let sizeStr  = avgSize != nil ? String(format: ", serving size: %.1f g", avgSize!) : ""
+                        historyMatches.append(String(format: "- %@ %@: %d kcal, P: %.1f g, C: %.1f g, F: %.1f g%@ (Logged %d time%@)",
+                                                     emoji, name, avgCal, avgProt, avgCarb, avgFat, sizeStr, count, count > 1 ? "s" : ""))
                     }
                 }
             }
         }
-        
-        let historyContext = historyMatches.isEmpty ? "" : "\n\n### User's Log History:\nThe user has previously logged the following matching items. If the food in the photo/description matches these, strongly bias your estimates towards these values for personalization:\n" + historyMatches.joined(separator: "\n")
-        
-        let baseRag = sb.isEmpty ? "" : "\n\nHere is background nutritional data from databases to make your estimate highly accurate. Please align your results with these factual values where applicable:\n\(sb)"
-        
-        return baseRag + historyContext
+
+        let sb = dbResults.joined()
+        let baseRag     = sb.isEmpty ? "" : "\n\nHere is background nutritional data from databases to make your estimate highly accurate. Please align your results with these factual values where applicable:\n\(sb)"
+        let historyCtx  = historyMatches.isEmpty ? "" : "\n\n### User's Log History:\nThe user has previously logged the following matching items. If the food in the photo/description matches these, strongly bias your estimates towards these values for personalization:\n" + historyMatches.joined(separator: "\n")
+        return baseRag + historyCtx
+    }
+
+
+    static func performRag(description: String) async -> String {
+        let terms = await extractSearchTerms(description: description)
+        return await performRagFast(terms: terms)
     }
     
     static func identifyImageFoods(image: UIImage) async -> [String] {
         let apiKey = AIProviderSettings.currentAPIKey
         guard let apiKey = apiKey, !apiKey.isEmpty else { return [] }
-        guard let data = image.jpegData(compressionQuality: 0.8) else { return [] }
+        // Use a smaller image for identification — we only need food names, not fine details.
+        // This significantly reduces payload size and network transfer time.
+        let targetSize = CGSize(width: 512, height: 512)
+        let scale = min(targetSize.width / image.size.width, targetSize.height / image.size.height, 1.0)
+        let resized = scale < 1.0 ? image.resized(to: CGSize(width: image.size.width * scale, height: image.size.height * scale)) : image
+        guard let data = resized.jpegData(compressionQuality: 0.5) else { return [] }
         
         do {
             let prompt = "Identify the individual food items/dishes in this image. Return ONLY a JSON array of strings (e.g. [\"pepperoni pizza\", \"greek salad\"]). No markdown, no explanation."

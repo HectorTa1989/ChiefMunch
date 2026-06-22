@@ -7,6 +7,8 @@ import com.hectorta.chiefmunch.services.RAGService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import okhttp3.*
@@ -178,15 +180,13 @@ class FoodAnalysisService(
         widthCm: Double? = null,
         heightCm: Double? = null,
         onProgress: (String) -> Unit = {}
-    ): List<FoodAnalysis> {
-        // Step 1: identify food names present in the photo
-        onProgress("Identifying items...")
-        val identifiedFoods = RAGService.identifyImageFoods(imageBytes, this)
+    ): List<FoodAnalysis> = coroutineScope {
+        onProgress("Analyzing image...")
+        val identifiedFoods = RAGService.identifyImageFoods(imageBytes, this@FoodAnalysisService)
         
         onProgress("Querying databases...")
         val ragContext = if (identifiedFoods.isNotEmpty()) {
-            val combinedQuery = identifiedFoods.joinToString(", ")
-            RAGService.performRag(combinedQuery, prefs, keyStore, this)
+            RAGService.performRagFast(identifiedFoods, prefs)
         } else {
             ""
         }
@@ -201,7 +201,7 @@ class FoodAnalysisService(
         val prompt = basePrompt + ragContext
         onProgress("Estimating macros...")
         val raw = callProvider(prompt, imageBytes)
-        return parseAnalysis(raw)
+        parseAnalysis(raw)
     }
 
     suspend fun analyzeText(description: String, onProgress: (String) -> Unit = {}): List<FoodAnalysis> {

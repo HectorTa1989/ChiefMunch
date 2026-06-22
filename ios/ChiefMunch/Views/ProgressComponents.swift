@@ -64,6 +64,7 @@ struct WeightChartCard: View {
     let entryCount: Int
     let unit: String
     let onLogWeight: () -> Void
+    let onTapHistory: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -129,20 +130,23 @@ struct WeightChartCard: View {
             Divider().background(bgOverlay)
 
             // History row
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Weight History")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(textPrimary)
-                    Text("\(entryCount) entries – tap to view or delete")
-                        .font(.system(size: 12))
+            Button(action: onTapHistory) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Weight History")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(textPrimary)
+                        Text("\(entryCount) entries – tap to view or delete")
+                            .font(.system(size: 12))
+                            .foregroundColor(textMuted)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
                         .foregroundColor(textMuted)
+                        .font(.system(size: 14))
                 }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .foregroundColor(textMuted)
-                    .font(.system(size: 14))
             }
+            .buttonStyle(.plain)
         }
         .padding(20)
         .background(bgSurface)

@@ -20,6 +20,14 @@ import androidx.compose.ui.unit.*
 import androidx.compose.foundation.Canvas
 import com.hectorta.chiefmunch.AppContainer
 import com.hectorta.chiefmunch.ui.theme.*
+import com.hectorta.chiefmunch.ui.home.WeightSliderDialog
+import com.hectorta.chiefmunch.models.WeightEntry
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ChevronRight
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 // ─────────────────────────────────────────────────────────────
 // Progress Screen — matches progress_and_insights stitch
@@ -35,6 +43,8 @@ fun ProgressScreen(container: AppContainer) {
     }
     val uiState by vm.uiState.collectAsState()
     var selectedRange by remember { mutableStateOf(TimeRange.M1) }
+    var showLogWeightDialog by remember { mutableStateOf(false) }
+    var showHistoryDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -101,7 +111,7 @@ fun ProgressScreen(container: AppContainer) {
                         fontWeight = FontWeight.Bold, color = TextPrimary
                     ))
                     Button(
-                        onClick = vm::showLogWeight,
+                        onClick = { showLogWeightDialog = true },
                         colors = ButtonDefaults.buttonColors(containerColor = CyanAccent),
                         shape = RoundedCornerShape(100.dp),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
@@ -158,7 +168,10 @@ fun ProgressScreen(container: AppContainer) {
                 HorizontalDivider(color = BgOverlay)
                 Spacer(Modifier.height(10.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showHistoryDialog = true },
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -169,7 +182,7 @@ fun ProgressScreen(container: AppContainer) {
                         Text("${uiState.weightEntryCount} entries – tap to view or delete",
                             style = MaterialTheme.typography.bodySmall, color = TextMuted)
                     }
-                    Icon(Icons.Default.Add, contentDescription = null, tint = TextMuted)
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = TextMuted)
                 }
             }
 
@@ -198,7 +211,112 @@ fun ProgressScreen(container: AppContainer) {
 
             Spacer(Modifier.height(100.dp))
         }
+
+        if (showLogWeightDialog) {
+            val latestWeight = uiState.rawWeightEntries.lastOrNull()?.weightKg ?: 70.0
+            WeightSliderDialog(
+                currentWeight = latestWeight,
+                onSave = { kg ->
+                    vm.logWeight(kg)
+                    showLogWeightDialog = false
+                },
+                onDismiss = { showLogWeightDialog = false }
+            )
+        }
+
+        if (showHistoryDialog) {
+            WeightHistoryDialog(
+                entries = uiState.rawWeightEntries,
+                useMetric = uiState.useMetric,
+                onDelete = { entry ->
+                    vm.deleteWeightEntry(entry)
+                },
+                onDismiss = { showHistoryDialog = false }
+            )
+        }
     }
+}
+
+@Composable
+fun WeightHistoryDialog(
+    entries: List<WeightEntry>,
+    useMetric: Boolean,
+    onDelete: (WeightEntry) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val formatter = remember { DateTimeFormatter.ofPattern("MMM d, yyyy h:mm a") }
+    val zone = remember { ZoneId.systemDefault() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = BgSurface,
+        title = {
+            Text(
+                text = "Weight History",
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        text = {
+            if (entries.isEmpty()) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.fillMaxWidth().height(100.dp)
+                ) {
+                    Text("No history yet", color = TextMuted)
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(entries.sortedByDescending { it.date }) { entry ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(BgSurface2)
+                                .border(1.dp, BgOverlay, RoundedCornerShape(8.dp))
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                val weightVal = if (useMetric) entry.weightKg else entry.weightKg * 2.20462
+                                val unitStr = if (useMetric) "kg" else "lb"
+                                Text(
+                                    text = "%.1f $unitStr".format(weightVal),
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary
+                                    )
+                                )
+                                Text(
+                                    text = entry.date.atZone(zone).format(formatter),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextMuted
+                                )
+                            }
+                            IconButton(onClick = { onDelete(entry) }) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "Delete entry",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = CyanAccent, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
 }
 
 @Composable

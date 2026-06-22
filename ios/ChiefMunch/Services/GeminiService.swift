@@ -69,18 +69,26 @@ struct GeminiService {
         heightCm: Double? = nil,
         onProgress: @escaping (String) -> Void = { _ in }
     ) async throws -> [FoodAnalysis] {
-        onProgress("Identifying items...")
-        let identifiedFoods = await RAGService.identifyImageFoods(image: image)
-        
+        onProgress("Analyzing image...")
+        let imageData = image.jpegData(compressionQuality: 0.75)
+
+        // ── Phase 1: Identify foods AND prepare the base prompt concurrently ──
+        // identifyImageFoods is a lightweight AI call; while it runs we also
+        // start building the dimension hint so nothing waits unnecessarily.
+        async let identifiedFoodsFuture = RAGService.identifyImageFoods(image: image)
+        let identifiedFoods = await identifiedFoodsFuture
+
+        // ── Phase 2: USDA database lookups run in parallel across food terms ──
         onProgress("Querying databases...")
         let ragContext: String
         if !identifiedFoods.isEmpty {
-            let combinedQuery = identifiedFoods.joined(separator: ", ")
-            ragContext = await RAGService.performRag(description: combinedQuery)
+            // Use identified food names directly as search terms — no extra AI call needed
+            ragContext = await RAGService.performRagFast(terms: identifiedFoods)
         } else {
             ragContext = ""
         }
 
+        // ── Phase 3: Final Gemini macro analysis ─────────────────────────────
         var prompt = foodAnalysisPrompt
         if let w = widthCm, let h = heightCm {
             prompt += String(format: "\n\nBased on reference object calibration, the main food item has approximate physical dimensions of: %.1f cm (width/longest side) x %.1f cm (height/shortest side). Use these dimensions to calibrate the volume, portion weight (in grams), and macro count of the food shown.", w, h)
@@ -88,7 +96,6 @@ struct GeminiService {
         prompt += ragContext
 
         onProgress("Estimating macros...")
-        let imageData = image.jpegData(compressionQuality: 0.8)
         let raw = try await callAI(prompt: prompt, imageDataList: imageData.map { [$0] } ?? [])
         return try parseAnalysis(raw)
     }

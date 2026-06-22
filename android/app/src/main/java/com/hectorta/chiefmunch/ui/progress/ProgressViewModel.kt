@@ -20,7 +20,8 @@ data class ProgressUiState(
     val calorieData: List<Int> = emptyList(),
     val calorieAvg: Int = 0,
     val calorieGoal: Int = 2000,
-    val useMetric: Boolean = true
+    val useMetric: Boolean = true,
+    val rawWeightEntries: List<WeightEntry> = emptyList()
 )
 
 class ProgressViewModel(private val container: AppContainer) : ViewModel() {
@@ -77,7 +78,8 @@ class ProgressViewModel(private val container: AppContainer) : ViewModel() {
                 calorieData      = calByDay,
                 calorieAvg       = avg,
                 calorieGoal      = profile?.effectiveCalories ?: 2000,
-                useMetric        = useMetric
+                useMetric        = useMetric,
+                rawWeightEntries = weightEntries
             )
         }
             .onEach { _uiState.value = it }
@@ -86,7 +88,17 @@ class ProgressViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setRange(key: String) { _rangeKey.value = key }
 
-    fun showLogWeight() { /* Triggers log-weight dialog at screen level */ }
+    fun logWeight(kg: Double) {
+        viewModelScope.launch {
+            container.weightRepository.addEntry(WeightEntry(weightKg = kg))
+        }
+    }
+
+    fun deleteWeightEntry(entry: WeightEntry) {
+        viewModelScope.launch {
+            container.weightRepository.deleteEntry(entry)
+        }
+    }
 
     private fun weightXLabels(entries: List<WeightEntry>, zone: ZoneId): List<String> {
         if (entries.isEmpty()) return emptyList()

@@ -81,6 +81,8 @@ struct ContentView: View {
                     .environment(foodStore)
                     .environment(profileStore)
                     .environment(storeManager)
+                    .environment(chatStore)
+                    .environment(healthKit)
 
                 SettingsView()
                     .tag(Tab.settings)
