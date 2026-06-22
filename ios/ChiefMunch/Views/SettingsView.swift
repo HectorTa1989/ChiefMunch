@@ -33,6 +33,7 @@ struct SettingsView: View {
     @State private var showPaywall         = false
     @State private var showClearConfirm    = false
     @State private var apiKeyEntry         = ""
+    @State private var apiKeyEntryProvider: AIProvider = .gemini
     @State private var showKey             = false
 
     private var profile: UserProfile? { profileStore.profile }
@@ -73,13 +74,41 @@ struct SettingsView: View {
 
                     // ── AI Provider
                     SettingSection("AI Provider") {
-                        SettingRow(icon: "cpu", label: "Provider",
-                                   value: provider.rawValue,
-                                   action: { showProviderPicker = true })
-                        SettingRow(icon: "key.fill", label: "API Key",
-                                   value: hasKey ? (AIProviderSettings.isUserAPIKey ? "Custom Key ✓" : "Default Key ✓") : "Not set",
-                                   iconColor: hasKey ? cyan : colorError,
-                                   action: { apiKeyEntry = AIProviderSettings.isUserAPIKey ? (AIProviderSettings.currentAPIKey ?? "") : ""; showAPIKeyEntry = true })
+                        if GeminiService.useOpenRouterPrimary {
+                            // Show OpenRouter Key
+                            let hasOrKey = AIProviderSettings.apiKey(for: .openrouter) != nil
+                            SettingRow(icon: "key.fill", label: "OpenRouter API Key (Primary)",
+                                       value: hasOrKey ? "Custom Key ✓" : "Not set",
+                                       iconColor: hasOrKey ? cyan : colorError,
+                                       action: {
+                                           apiKeyEntryProvider = .openrouter
+                                           apiKeyEntry = AIProviderSettings.apiKey(for: .openrouter) ?? ""
+                                           showAPIKeyEntry = true
+                                       })
+                            
+                            // Show Gemini Key (as fallback)
+                            let hasGemKey = AIProviderSettings.apiKey(for: .gemini) != nil
+                            SettingRow(icon: "key.fill", label: "Gemini API Key (Fallback)",
+                                       value: hasGemKey ? "Custom Key ✓" : "Default Key ✓",
+                                       iconColor: hasGemKey ? cyan : cyan, // Default Key is always valid/present via proxy
+                                       action: {
+                                           apiKeyEntryProvider = .gemini
+                                           apiKeyEntry = AIProviderSettings.apiKey(for: .gemini) ?? ""
+                                           showAPIKeyEntry = true
+                                       })
+                        } else {
+                            SettingRow(icon: "cpu", label: "Provider",
+                                       value: provider.rawValue,
+                                       action: { showProviderPicker = true })
+                            SettingRow(icon: "key.fill", label: "API Key",
+                                       value: hasKey ? (AIProviderSettings.isUserAPIKey ? "Custom Key ✓" : "Default Key ✓") : "Not set",
+                                       iconColor: hasKey ? cyan : colorError,
+                                       action: {
+                                           apiKeyEntryProvider = provider
+                                           apiKeyEntry = AIProviderSettings.isUserAPIKey ? (AIProviderSettings.currentAPIKey ?? "") : ""
+                                           showAPIKeyEntry = true
+                                       })
+                        }
                         
                         NavigationLink {
                             DatabaseKeysView()
@@ -193,7 +222,7 @@ struct SettingsView: View {
                 }
             }
             .sheet(isPresented: $showProviderPicker) { ProviderPickerSheet() }
-            .sheet(isPresented: $showAPIKeyEntry) { APIKeySheet(provider: provider, key: $apiKeyEntry) }
+            .sheet(isPresented: $showAPIKeyEntry) { APIKeySheet(provider: apiKeyEntryProvider, key: $apiKeyEntry) }
             .sheet(isPresented: $showPaywall) { PaywallView() }
             .confirmationDialog("Clear all data?", isPresented: $showClearConfirm, titleVisibility: .visible) {
                 Button("Delete Everything", role: .destructive) {

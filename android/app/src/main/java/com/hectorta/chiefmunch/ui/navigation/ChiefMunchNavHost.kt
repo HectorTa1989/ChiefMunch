@@ -137,8 +137,9 @@ fun ChiefMunchNavHost(
                 composable(Routes.RECENT_MEALS) {
                     RecentMealsScreen(container = container, onBack = { nav.popBackStack() })
                 }
-                composable(Routes.SETTINGS_API_KEY) {
-                    ApiKeyScreen(container = container, onBack = { nav.popBackStack() })
+                composable("settings_apikey?provider={provider}") { backStackEntry ->
+                    val provider = backStackEntry.arguments?.getString("provider")
+                    ApiKeyScreen(container = container, providerOverride = provider, onBack = { nav.popBackStack() })
                 }
                 // settings_ai and settings_profile currently redirect back to main Settings
                 // until dedicated screens are built

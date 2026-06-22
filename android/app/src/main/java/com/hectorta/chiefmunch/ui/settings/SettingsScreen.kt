@@ -56,18 +56,41 @@ fun SettingsScreen(container: AppContainer, nav: NavController) {
 
         // ── AI Provider
         SectionLabel("AI Provider")
-        SettingRow(
-            icon = Icons.Outlined.AutoAwesome,
-            title = "Provider",
-            subtitle = state.selectedProvider,
-            onClick = { nav.navigate("settings_ai") }
-        )
-        SettingRow(
-            icon = Icons.Outlined.Key,
-            title = "API Key",
-            subtitle = state.apiKeyStatus,
-            onClick = { nav.navigate("settings_apikey") }
-        )
+        if (com.hectorta.chiefmunch.services.ai.FoodAnalysisService.USE_OPENROUTER_PRIMARY) {
+            val orKey = remember { mutableStateOf(container.keyStore.getKey("OpenRouter")) }
+            val gemKey = remember { mutableStateOf(container.keyStore.getKey("Google Gemini")) }
+
+            LaunchedEffect(state.apiKeyStatus) {
+                orKey.value = container.keyStore.getKey("OpenRouter")
+                gemKey.value = container.keyStore.getKey("Google Gemini")
+            }
+
+            SettingRow(
+                icon = Icons.Outlined.Key,
+                title = "OpenRouter API Key (Primary)",
+                subtitle = if (!orKey.value.isNullOrBlank()) "Custom Key ✓" else "Not set",
+                onClick = { nav.navigate("settings_apikey?provider=OpenRouter") }
+            )
+            SettingRow(
+                icon = Icons.Outlined.Key,
+                title = "Gemini API Key (Fallback)",
+                subtitle = if (!gemKey.value.isNullOrBlank()) "Custom Key ✓" else "Default Key ✓",
+                onClick = { nav.navigate("settings_apikey?provider=Google Gemini") }
+            )
+        } else {
+            SettingRow(
+                icon = Icons.Outlined.AutoAwesome,
+                title = "Provider",
+                subtitle = state.selectedProvider,
+                onClick = { nav.navigate("settings_ai") }
+            )
+            SettingRow(
+                icon = Icons.Outlined.Key,
+                title = "API Key",
+                subtitle = state.apiKeyStatus,
+                onClick = { nav.navigate("settings_apikey") }
+            )
+        }
         SettingRow(
             icon = Icons.Outlined.Storage,
             title = "Database Keys",

@@ -43,14 +43,17 @@ data class ApiKeyState(
     val saved: Boolean = false
 )
 
-class ApiKeyViewModel(private val container: AppContainer) : ViewModel() {
+class ApiKeyViewModel(
+    private val container: AppContainer,
+    private val providerOverride: String?
+) : ViewModel() {
 
     private val _state = MutableStateFlow(ApiKeyState())
     val state: StateFlow<ApiKeyState> = _state.asStateFlow()
 
     init {
         viewModelScope.launch {
-            val providerName = container.prefs.selectedAIProvider.first() ?: AIProvider.GEMINI.apiKeyName
+            val providerName = providerOverride ?: container.prefs.selectedAIProvider.first() ?: AIProvider.GEMINI.apiKeyName
             val provider = runCatching {
                 AIProvider.valueOf(
                     providerName.uppercase()
@@ -73,7 +76,7 @@ class ApiKeyViewModel(private val container: AppContainer) : ViewModel() {
 
     fun save() {
         viewModelScope.launch {
-            val providerName = container.prefs.selectedAIProvider.first() ?: AIProvider.GEMINI.apiKeyName
+            val providerName = providerOverride ?: container.prefs.selectedAIProvider.first() ?: AIProvider.GEMINI.apiKeyName
             val provider = runCatching {
                 AIProvider.valueOf(
                     providerName.uppercase()
@@ -90,7 +93,7 @@ class ApiKeyViewModel(private val container: AppContainer) : ViewModel() {
 
     fun clear() {
         viewModelScope.launch {
-            val providerName = container.prefs.selectedAIProvider.first() ?: AIProvider.GEMINI.apiKeyName
+            val providerName = providerOverride ?: container.prefs.selectedAIProvider.first() ?: AIProvider.GEMINI.apiKeyName
             val provider = runCatching {
                 AIProvider.valueOf(
                     providerName.uppercase()
@@ -111,9 +114,9 @@ class ApiKeyViewModel(private val container: AppContainer) : ViewModel() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ApiKeyScreen(container: AppContainer, onBack: () -> Unit) {
+fun ApiKeyScreen(container: AppContainer, providerOverride: String? = null, onBack: () -> Unit) {
     val vm: ApiKeyViewModel = androidx.lifecycle.viewmodel.compose.viewModel {
-        ApiKeyViewModel(container)
+        ApiKeyViewModel(container, providerOverride)
     }
     val state by vm.state.collectAsState()
     var showKey by remember { mutableStateOf(false) }
