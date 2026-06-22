@@ -254,7 +254,11 @@ class FoodAnalysisService(
                     "gemini-2.5-flash"
                 }
                 
-                return callGemini(gemBaseUrl, gemModel, gemApiKey, prompt, imageBytes)
+                try {
+                    return callGemini(gemBaseUrl, gemModel, gemApiKey, prompt, imageBytes)
+                } catch (gemError: Exception) {
+                    throw Exception("OpenRouter failed: ${e.message}. Fallback Gemini also failed: ${gemError.message}", gemError)
+                }
             }
         } else {
             val providerName = prefs.selectedAIProvider.first() ?: AIProvider.GEMINI.name

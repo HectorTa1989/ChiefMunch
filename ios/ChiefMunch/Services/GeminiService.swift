@@ -147,8 +147,8 @@ struct GeminiService {
                     baseURL: orBaseURL, apiKey: orKey,
                     prompt: prompt, imageDataList: imageDataList
                 )
-            } catch {
-                print("GeminiService: OpenRouter primary analysis failed (\(error.localizedDescription)). Falling back to Gemini...")
+            } catch let orError {
+                print("GeminiService: OpenRouter primary analysis failed (\(orError.localizedDescription)). Falling back to Gemini...")
                 
                 // Resolve Gemini settings
                 let gemModel: String
@@ -171,11 +171,15 @@ struct GeminiService {
                     }
                 }
                 
-                return try await dispatch(
-                    provider: .gemini, model: gemModel,
-                    baseURL: gemBaseURL, apiKey: gemKey,
-                    prompt: prompt, imageDataList: imageDataList
-                )
+                do {
+                    return try await dispatch(
+                        provider: .gemini, model: gemModel,
+                        baseURL: gemBaseURL, apiKey: gemKey,
+                        prompt: prompt, imageDataList: imageDataList
+                    )
+                } catch let gemError {
+                    throw AnalysisError.httpError(400, "OpenRouter failed: \(orError.localizedDescription). Fallback Gemini also failed: \(gemError.localizedDescription)")
+                }
             }
         } else {
             let provider = AIProviderSettings.currentProvider
