@@ -56,18 +56,37 @@ fun SettingsScreen(container: AppContainer, nav: NavController) {
 
         // ── AI Provider
         SectionLabel("AI Provider")
-        SettingRow(
-            icon = Icons.Outlined.AutoAwesome,
-            title = "Provider",
-            subtitle = state.selectedProvider,
-            onClick = { nav.navigate("settings_ai") }
-        )
-        SettingRow(
-            icon = Icons.Outlined.Key,
-            title = "API Key",
-            subtitle = state.apiKeyStatus,
-            onClick = { nav.navigate("settings_apikey") }
-        )
+        if (com.hectorta.chiefmunch.services.ai.FoodAnalysisService.USE_ADVANCED_AI_WATERFALL) {
+            SettingRow(
+                icon = Icons.Outlined.Bolt,
+                title = "Groq API Key (Fastest)",
+                subtitle = if (container.keyStore.getKey("Groq") != null) "Custom Key ✓" else "Not set",
+                onClick = {
+                    nav.navigate("settings_apikey?provider=GROQ")
+                }
+            )
+            SettingRow(
+                icon = Icons.Outlined.Cloud,
+                title = "Cloudflare AI + Gemini",
+                subtitle = "Default Fallbacks ✓",
+                onClick = {
+                    nav.navigate("settings_apikey?provider=GEMINI")
+                }
+            )
+        } else {
+            SettingRow(
+                icon = Icons.Outlined.AutoAwesome,
+                title = "Provider",
+                subtitle = state.selectedProvider,
+                onClick = { nav.navigate("settings_ai") }
+            )
+            SettingRow(
+                icon = Icons.Outlined.Key,
+                title = "API Key",
+                subtitle = state.apiKeyStatus,
+                onClick = { nav.navigate("settings_apikey") }
+            )
+        }
         SettingRow(
             icon = Icons.Outlined.Storage,
             title = "Database Keys",
