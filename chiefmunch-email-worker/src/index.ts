@@ -1,6 +1,7 @@
 export interface Env {
   CHIEF_MUNCH_KV: KVNamespace;
   GEMINI_API_KEY: string;
+  AI: any;
 }
 
 interface ForwardableEmailMessage {
@@ -202,6 +203,56 @@ ${rawText}
       } catch (e: any) {
         return new Response(`Proxy request failed: ${e.message}`, { 
           status: 502, 
+          headers: corsHeaders 
+        });
+      }
+    }
+
+    if (url.pathname === "/proxy-cloudflare-ai" && request.method === "POST") {
+      try {
+        const body: any = await request.json();
+        const { prompt, messages, imageBase64 } = body;
+        
+        let aiInput: any = {};
+        if (messages) {
+          aiInput.messages = messages;
+        } else if (prompt) {
+          aiInput.messages = [
+            {
+              role: "system",
+              content: "You are a professional nutritionist. Analyze the user's food/meal request. You must output ONLY a valid JSON object matching the requested schema. Do not wrap in markdown code blocks (no ```json), do not include any introductions or conversational text. Output raw JSON only."
+            },
+            {
+              role: "user",
+              content: prompt
+            }
+          ];
+        } else {
+          return new Response("Missing prompt or messages", { status: 400, headers: corsHeaders });
+        }
+
+        if (imageBase64) {
+          // convert base64 to byte array
+          const binaryString = atob(imageBase64);
+          const bytes = new Uint8Array(binaryString.length);
+          for (let i = 0; i < binaryString.length; i++) {
+              bytes[i] = binaryString.charCodeAt(i);
+          }
+          aiInput.image = [...bytes];
+        }
+
+        aiInput.response_format = {
+          type: "json_object"
+        };
+
+        const response = await env.AI.run("@cf/meta/llama-3.2-11b-vision-instruct", aiInput);
+
+        return new Response(JSON.stringify(response), {
+          headers: { ...corsHeaders, "Content-Type": "application/json" }
+        });
+      } catch (e: any) {
+        return new Response(`Cloudflare AI proxy failed: ${e.message}`, { 
+          status: 500, 
           headers: corsHeaders 
         });
       }

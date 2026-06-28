@@ -10,3 +10,6 @@ compatibility_date = "2024-05-29"
 [[kv_namespaces]]
 binding = "CHIEF_MUNCH_KV"
 id = "747d3e7332fc471886b2844f4bba96ce"
+
+[ai]
+binding = "AI"
