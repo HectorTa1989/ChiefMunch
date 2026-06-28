@@ -130,7 +130,79 @@ struct GeminiService {
 
     // ── AI routing ────────────────────────────────────────────
 
+    static let useAdvancedAIWaterfall = true
+
+    private static func callCloudflareProxy(prompt: String, imageDataList: [Data]) async throws -> String {
+        guard let url = URL(string: "https://chiefmunch-email-worker.hectorta1989.workers.dev/proxy-cloudflare-ai") else { throw AnalysisError.noContent }
+        guard let firstImageData = imageDataList.first else { throw AnalysisError.noContent }
+        
+        let body: [String: Any] = [
+            "prompt": prompt,
+            "imageBase64": firstImageData.base64EncodedString()
+        ]
+        
+        let data = try await postJSON(url: url, body: body, headers: [:])
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        guard let text = json?["response"] as? String else {
+            throw AnalysisError.parseError("Invalid Cloudflare AI response")
+        }
+        return text
+    }
+
     private static func callAI(prompt: String, imageDataList: [Data]) async throws -> String {
+        if useAdvancedAIWaterfall {
+            // 1. Try Groq
+            if let groqKey = AIProviderSettings.apiKey(for: .groq) {
+                print("Waterfall: Attempting Groq")
+                do {
+                    let raw = try await callOpenAICompatible(
+                        baseURL: "https://api.groq.com/openai/v1",
+                        model: "llama-3.2-11b-vision-preview",
+                        apiKey: groqKey,
+                        provider: .groq,
+                        prompt: prompt,
+                        imageDataList: imageDataList
+                    )
+                    if isResponseValid(prompt: prompt, raw: raw) {
+                        print("Waterfall: Groq succeeded with valid response")
+                        return raw
+                    } else {
+                        print("Waterfall: Groq returned invalid response")
+                        throw AnalysisError.parseError("Groq output failed validation")
+                    }
+                } catch {
+                    print("Waterfall: Groq failed (\(error)). Falling back...")
+                }
+            }
+            
+            // 2. Try Cloudflare Proxy
+            print("Waterfall: Attempting Cloudflare proxy")
+            do {
+                let raw = try await callCloudflareProxy(prompt: prompt, imageDataList: imageDataList)
+                if isResponseValid(prompt: prompt, raw: raw) {
+                    print("Waterfall: Cloudflare proxy succeeded with valid response")
+                    return raw
+                } else {
+                    print("Waterfall: Cloudflare proxy returned invalid response")
+                    throw AnalysisError.parseError("Cloudflare proxy output failed validation")
+                }
+            } catch {
+                print("Waterfall: Cloudflare proxy failed (\(error)). Falling back to Gemini...")
+            }
+            
+            // 3. Try Gemini
+            print("Waterfall: Attempting Gemini")
+            let geminiKey = AIProviderSettings.apiKey(for: .gemini)
+            let geminiURL = (geminiKey != nil) ? AIProvider.gemini.baseURL : "https://chiefmunch-email-worker.hectorta1989.workers.dev/proxy"
+            return try await callGemini(
+                baseURL: geminiURL,
+                model: "gemini-2.5-flash",
+                apiKey: geminiKey,
+                prompt: prompt,
+                imageDataList: imageDataList
+            )
+        }
+
         let provider = AIProviderSettings.currentProvider
         let model    = AIProviderSettings.currentModel
         let apiKey   = AIProviderSettings.currentAPIKey
@@ -479,6 +551,45 @@ struct GeminiService {
         Prefer official nutritional data for \(restaurantName) when known.
         confidence must be a double between 0.0 and 1.0 representing confidence.
         """
+    }
+
+    private static func isResponseValid(prompt: String, raw: String) -> Bool {
+        if prompt.contains("calories") {
+            return isFoodAnalysisResponseValid(raw)
+        } else {
+            return isRagResponseValid(raw)
+        }
+    }
+
+    private static func isFoodAnalysisResponseValid(_ raw: String) -> Bool {
+        do {
+            let parsed = try parseAnalysis(raw)
+            if parsed.isEmpty { return false }
+            let name = parsed[0].name.lowercased()
+            if name == "unknown food" || name == "food item name" {
+                return false
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func isRagResponseValid(_ raw: String) -> Bool {
+        var clean = raw
+            .replacingOccurrences(of: "```json", with: "")
+            .replacingOccurrences(of: "```", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let start = clean.range(of: "["), let end = clean.range(of: "]", options: .backwards) {
+            clean = String(clean[start.lowerBound...end.upperBound])
+        }
+        guard let data = clean.data(using: .utf8) else { return false }
+        do {
+            let array = try JSONDecoder().decode([String].self, from: data)
+            return !array.isEmpty
+        } catch {
+            return false
+        }
     }
 }
 
