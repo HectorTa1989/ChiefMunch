@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -122,6 +123,93 @@ fun CameraScreen(
 
     LaunchedEffect(Unit) {
         if (!hasPermission) launcher.launch(Manifest.permission.CAMERA)
+    }
+
+    val galleryLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent()
+    ) { uri: android.net.Uri? ->
+        if (uri != null) {
+            scope.launch {
+                isAnalyzing = true
+                analysisProgressText = "Starting..."
+                error = null
+                try {
+                    val (compressedBytes, dimensions) = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.use { inputStream ->
+                            val tempFile = File(context.cacheDir, "gallery_${System.currentTimeMillis()}.jpg")
+                            tempFile.outputStream().use { outputStream ->
+                                inputStream.copyTo(outputStream)
+                            }
+
+                            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            BitmapFactory.decodeFile(tempFile.absolutePath, options)
+
+                            val maxDim = 1024
+                            var inSampleSize = 1
+                            while (options.outWidth / inSampleSize > maxDim || options.outHeight / inSampleSize > maxDim) {
+                                inSampleSize *= 2
+                            }
+
+                            val decodeOpts = BitmapFactory.Options().apply {
+                                this.inSampleSize = inSampleSize
+                            }
+                            val bitmap = BitmapFactory.decodeFile(tempFile.absolutePath, decodeOpts)
+                                ?: throw IllegalStateException("Could not decode selected image")
+
+                            val dims = if (isReferenceMode) {
+                                kotlinx.coroutines.runBlocking {
+                                    container.portionSizing.estimateFoodDimensions(bitmap)
+                                }
+                            } else null
+
+                            val stream = ByteArrayOutputStream()
+                            bitmap.compress(Bitmap.CompressFormat.JPEG, 85, stream)
+                            val bytes = stream.toByteArray()
+                            bitmap.recycle()
+                            tempFile.delete()
+                            Pair(bytes, dims)
+                        } ?: throw IllegalStateException("Could not open selected image")
+                    }
+
+                    capturedImageBytes = compressedBytes
+                    calibratedDimensions = dimensions
+                    val analysisList = container.foodAnalysis.analyzeImage(
+                        imageBytes = compressedBytes,
+                        widthCm = dimensions?.widthCm,
+                        heightCm = dimensions?.heightCm,
+                        onProgress = { progressText ->
+                            analysisProgressText = progressText
+                        }
+                    )
+                    analyzedEntries = analysisList.map { analysis ->
+                        FoodEntry(
+                            name = analysis.name,
+                            calories = analysis.calories,
+                            protein = analysis.protein,
+                            carbs = analysis.carbs,
+                            fat = analysis.fat,
+                            emoji = analysis.emoji,
+                            sugar = analysis.sugar,
+                            fiber = analysis.fiber,
+                            sodium = analysis.sodium,
+                            servingSizeGrams = analysis.servingSizeGrams,
+                            confidence = analysis.confidence,
+                            source = com.hectorta.chiefmunch.models.FoodSource.SNAP_FOOD,
+                            mealType = com.hectorta.chiefmunch.models.MealType.currentMeal
+                        )
+                    }
+                } catch (e: java.net.UnknownHostException) {
+                    error = "No internet connection"
+                } catch (e: android.os.NetworkOnMainThreadException) {
+                    error = "Network error — please try again"
+                } catch (e: IllegalStateException) {
+                    error = e.message ?: "Analysis failed"
+                } catch (e: Exception) {
+                    error = e.message ?: "Analysis failed — check your API key in Settings"
+                }
+                isAnalyzing = false
+            }
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize().background(AppColors.AppBg)) {
@@ -223,6 +311,9 @@ fun CameraScreen(
                             isBarcodeLoading = false
                         }
                     }
+                },
+                onGalleryClick = {
+                    galleryLauncher.launch("image/*")
                 }
             )
 
@@ -405,7 +496,8 @@ fun CameraScreen(
 private fun CameraPreviewWithCapture(
     lifecycleOwner: androidx.lifecycle.LifecycleOwner,
     onCapture: (File) -> Unit,
-    onBarcode: (String) -> Unit
+    onBarcode: (String) -> Unit,
+    onGalleryClick: () -> Unit
 ) {
     val context = LocalContext.current
     val executor = remember { Executors.newSingleThreadExecutor() }
@@ -458,33 +550,57 @@ private fun CameraPreviewWithCapture(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Capture button
+        // Bottom UI containing Capture button and Gallery button
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 64.dp)
-                .size(72.dp)
-                .clip(CircleShape)
-                .background(CyanAccent)
-                .clickable {
-                    val file = File(context.cacheDir, "photo_${System.currentTimeMillis()}.jpg")
-                    val output = androidx.camera.core.ImageCapture.OutputFileOptions.Builder(file).build()
-                    imageCapture.takePicture(
-                        output,
-                        executor,
-                        object : ImageCapture.OnImageSavedCallback {
-                            override fun onImageSaved(result: ImageCapture.OutputFileResults) {
-                                onCapture(file)
-                            }
-                            override fun onError(exception: ImageCaptureException) {
-                                // handled in caller
-                            }
-                        }
-                    )
-                },
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
         ) {
-            Icon(Icons.Default.CameraAlt, contentDescription = "Capture", tint = BgBase, modifier = Modifier.size(32.dp))
+            // Gallery button on the left
+            IconButton(
+                onClick = onGalleryClick,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 48.dp)
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(BgSurface.copy(alpha = 0.8f))
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Photo,
+                    contentDescription = "Gallery",
+                    tint = TextPrimary
+                )
+            }
+
+            // Capture button in center
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(CyanAccent)
+                    .clickable {
+                        val file = File(context.cacheDir, "photo_${System.currentTimeMillis()}.jpg")
+                        val output = androidx.camera.core.ImageCapture.OutputFileOptions.Builder(file).build()
+                        imageCapture.takePicture(
+                            output,
+                            executor,
+                            object : ImageCapture.OnImageSavedCallback {
+                                override fun onImageSaved(result: ImageCapture.OutputFileResults) {
+                                    onCapture(file)
+                                }
+                                override fun onError(exception: ImageCaptureException) {
+                                    // handled in caller
+                                }
+                            }
+                        )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.CameraAlt, contentDescription = "Capture", tint = BgBase, modifier = Modifier.size(32.dp))
+            }
         }
     }
 }
