@@ -3,6 +3,7 @@
 // Wires together WeekEnergyStrip, CalorieCard, MacroRingsRow, MealSections, LogFoodSheet
 
 import SwiftUI
+import PhotosUI
 
 struct HomeView: View {
     @Environment(FoodStore.self)    private var foodStore
@@ -706,7 +707,7 @@ struct UnifiedCameraPreviewRepresentable: UIViewControllerRepresentable {
     }
 }
 
-class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsDelegate, AVCapturePhotoCaptureDelegate {
+class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsDelegate, AVCapturePhotoCaptureDelegate, PHPickerViewControllerDelegate {
     var onCapture: ((UIImage) -> Void)?
     var onBarcodeScanned: ((String) -> Void)?
     var onCancel: (() -> Void)?
@@ -815,6 +816,13 @@ class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsD
         cancelBtn.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
         overlay.addSubview(cancelBtn)
         
+        let galleryBtn = UIButton(type: .custom)
+        galleryBtn.translatesAutoresizingMaskIntoConstraints = false
+        galleryBtn.setImage(UIImage(systemName: "photo.on.rectangle.angled"), for: .normal)
+        galleryBtn.tintColor = .white
+        galleryBtn.addTarget(self, action: #selector(galleryTapped), for: .touchUpInside)
+        overlay.addSubview(galleryBtn)
+        
         let refBtn = UIButton(type: .custom)
         refBtn.translatesAutoresizingMaskIntoConstraints = false
         refBtn.layer.cornerRadius = 18
@@ -859,7 +867,10 @@ class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsD
             shutterBtn.trailingAnchor.constraint(equalTo: shutterContainer.trailingAnchor),
             
             cancelBtn.centerYAnchor.constraint(equalTo: shutterContainer.centerYAnchor),
-            cancelBtn.leadingAnchor.constraint(equalTo: overlay.leadingAnchor, constant: 32)
+            cancelBtn.leadingAnchor.constraint(equalTo: overlay.leadingAnchor, constant: 32),
+            
+            galleryBtn.centerYAnchor.constraint(equalTo: shutterContainer.centerYAnchor),
+            galleryBtn.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -32)
         ])
         
         updateOverlay()
@@ -872,6 +883,29 @@ class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsD
     
     @objc private func cancelTapped() {
         onCancel?()
+    }
+    
+    @objc private func galleryTapped() {
+        var config = PHPickerConfiguration()
+        config.filter = .images
+        config.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+    
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard let provider = results.first?.itemProvider,
+              provider.canLoadObject(ofClass: UIImage.self) else { return }
+        
+        provider.loadObject(ofClass: UIImage.self) { [weak self] image, error in
+            if let image = image as? UIImage {
+                DispatchQueue.main.async {
+                    self?.onCapture?(image)
+                }
+            }
+        }
     }
     
     @objc private func toggleReferenceMode() {

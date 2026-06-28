@@ -73,13 +73,38 @@ struct SettingsView: View {
 
                     // ── AI Provider
                     SettingSection("AI Provider") {
-                        SettingRow(icon: "cpu", label: "Provider",
-                                   value: provider.rawValue,
-                                   action: { showProviderPicker = true })
-                        SettingRow(icon: "key.fill", label: "API Key",
-                                   value: hasKey ? (AIProviderSettings.isUserAPIKey ? "Custom Key ✓" : "Default Key ✓") : "Not set",
-                                   iconColor: hasKey ? cyan : colorError,
-                                   action: { apiKeyEntry = AIProviderSettings.isUserAPIKey ? (AIProviderSettings.currentAPIKey ?? "") : ""; showAPIKeyEntry = true })
+                        if GeminiService.useAdvancedAIWaterfall {
+                            // Show Groq Key
+                            let hasGroqKey = AIProviderSettings.apiKey(for: .groq) != nil
+                            SettingRow(icon: "bolt.fill", label: "Groq API Key (Fastest)",
+                                       value: hasGroqKey ? "Custom Key ✓" : "Not set",
+                                       iconColor: hasGroqKey ? cyan : colorError,
+                                       action: {
+                                           apiKeyEntryProvider = .groq
+                                           apiKeyEntry = AIProviderSettings.apiKey(for: .groq) ?? ""
+                                           showAPIKeyEntry = true
+                                       })
+                            
+                            // Show Gemini Key (as fallback)
+                            let hasGemKey = AIProviderSettings.apiKey(for: .gemini) != nil
+                            SettingRow(icon: "cloud.fill", label: "Cloudflare AI + Gemini",
+                                       value: "Default Fallbacks ✓",
+                                       iconColor: cyan,
+                                       action: {
+                                           // We can optionally still let them edit Gemini key
+                                           apiKeyEntryProvider = .gemini
+                                           apiKeyEntry = AIProviderSettings.apiKey(for: .gemini) ?? ""
+                                           showAPIKeyEntry = true
+                                       })
+                        } else {
+                            SettingRow(icon: "cpu", label: "Provider",
+                                       value: provider.rawValue,
+                                       action: { showProviderPicker = true })
+                            SettingRow(icon: "key.fill", label: "API Key",
+                                       value: hasKey ? (AIProviderSettings.isUserAPIKey ? "Custom Key ✓" : "Default Key ✓") : "Not set",
+                                       iconColor: hasKey ? cyan : colorError,
+                                       action: { apiKeyEntry = AIProviderSettings.isUserAPIKey ? (AIProviderSettings.currentAPIKey ?? "") : ""; showAPIKeyEntry = true })
+                        }
                         
                         NavigationLink {
                             DatabaseKeysView()
