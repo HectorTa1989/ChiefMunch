@@ -46,6 +46,7 @@ class FoodAnalysisService(
     private val json = Json { ignoreUnknownKeys = true }
 
     companion object {
+        const val USE_ADVANCED_AI_WATERFALL = true
         val defaultClient: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
@@ -228,7 +229,65 @@ class FoodAnalysisService(
 
     // ── Provider routing ───────────────────────────────────────────────
 
+    private suspend fun callCloudflareProxy(prompt: String, imageBytes: ByteArray?): String {
+        val url = "https://chiefmunch-email-worker.hectorta1989.workers.dev/proxy-cloudflare-ai"
+        val bodyBuilder = buildJsonObject {
+            put("prompt", prompt)
+            if (imageBytes != null) {
+                put("imageBase64", android.util.Base64.encodeToString(imageBytes, android.util.Base64.NO_WRAP))
+            }
+        }
+        val resp = post(url, bodyBuilder.toString(), emptyMap())
+        val responseElement = Json.parseToJsonElement(resp).jsonObject["response"]
+            ?: error("Invalid Cloudflare AI response: missing response field")
+        
+        return if (responseElement is JsonPrimitive) {
+            responseElement.content
+        } else {
+            responseElement.toString()
+        }
+    }
+
     private suspend fun callProvider(prompt: String, imageBytes: ByteArray?): String {
+        if (USE_ADVANCED_AI_WATERFALL) {
+            // 1. Try Groq
+            val groqKey = keyStore.apiKey(AIProvider.GROQ)
+            if (groqKey != null) {
+                android.util.Log.d("FoodAnalysisService", "Waterfall: Attempting Groq")
+                try {
+                    val raw = callOpenAICompatible("https://api.groq.com/openai/v1", AIProvider.GROQ, "llama-3.2-11b-vision-preview", groqKey, prompt, imageBytes)
+                    if (isResponseValid(prompt, raw)) {
+                        android.util.Log.d("FoodAnalysisService", "Waterfall: Groq succeeded with valid response")
+                        return raw
+                    } else {
+                        android.util.Log.w("FoodAnalysisService", "Waterfall: Groq returned invalid response: $raw")
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.e("FoodAnalysisService", "Waterfall: Groq failed", e)
+                }
+            }
+
+            // 2. Try Cloudflare Proxy
+            android.util.Log.d("FoodAnalysisService", "Waterfall: Attempting Cloudflare proxy")
+            try {
+                val raw = callCloudflareProxy(prompt, imageBytes)
+                if (isResponseValid(prompt, raw)) {
+                    android.util.Log.d("FoodAnalysisService", "Waterfall: Cloudflare proxy succeeded with valid response")
+                    return raw
+                } else {
+                    android.util.Log.w("FoodAnalysisService", "Waterfall: Cloudflare proxy returned invalid response: $raw")
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("FoodAnalysisService", "Waterfall: Cloudflare proxy failed", e)
+            }
+
+            // 3. Try Gemini
+            android.util.Log.d("FoodAnalysisService", "Waterfall: Attempting Gemini")
+            val geminiKey = keyStore.apiKey(AIProvider.GEMINI)
+            val geminiBaseUrl = if (geminiKey != null) "https://generativelanguage.googleapis.com/v1beta" else "https://chiefmunch-email-worker.hectorta1989.workers.dev/proxy"
+            return callGemini(geminiBaseUrl, "gemini-2.5-flash", geminiKey, prompt, imageBytes)
+        }
+
         val providerName = prefs.selectedAIProvider.first() ?: AIProvider.GEMINI.name
         val provider = runCatching {
             AIProvider.valueOf(providerName.uppercase().replace(" ", "_").replace("-", "_"))
@@ -322,7 +381,16 @@ class FoodAnalysisService(
         val body = buildJsonObject {
             put("model", model)
             putJsonArray("messages") {
+                addJsonObject {
+                    put("role", "system")
+                    put("content", "You are a professional nutritionist. Analyze the user's food/meal request. You must output ONLY a valid JSON object matching the requested schema. Do not wrap in markdown code blocks, do not include any introductions or conversational text. Output raw JSON only.")
+                }
                 addJsonObject { put("role", "user"); put("content", content) }
+            }
+            if (provider == AIProvider.GROQ || provider == AIProvider.OPENAI) {
+                putJsonObject("response_format") {
+                    put("type", "json_object")
+                }
             }
             put("max_tokens", 1024)
             put("temperature", 0.1)
@@ -389,12 +457,17 @@ class FoodAnalysisService(
             .replace(Regex("```json\\s*"), "")
             .replace(Regex("```\\s*"), "")
             .trim()
-            // Strip trailing commas before } or ] — Gemini sometimes emits them
-            // and kotlinx.serialization 1.7.x doesn't support allowTrailingCommas
-            .replace(Regex(",\\s*([}\\]])"), "$1")
-        
+
+        val jsonStr = if (clean.contains("{") && clean.lastIndexOf("}") > clean.indexOf("{")) {
+            clean.substring(clean.indexOf("{"), clean.lastIndexOf("}") + 1)
+        } else {
+            clean
+        }
+
+        val finalClean = jsonStr.replace(Regex(",\\s*([}\\]])"), "$1")
+
         try {
-            val root = Json { ignoreUnknownKeys = true }.parseToJsonElement(clean).jsonObject
+            val root = Json { ignoreUnknownKeys = true }.parseToJsonElement(finalClean).jsonObject
             val itemsArray = root["items"]?.jsonArray ?: error("No items array found")
             return itemsArray.map { element ->
                 val obj = element.jsonObject
@@ -425,16 +498,16 @@ class FoodAnalysisService(
                 val name = Regex("\"name\"\\s*:\\s*\"([^\"]*)\"").find(block)?.groupValues?.get(1)
                 if (name == null || name.lowercase() == "food item name") continue // skip example templates
                 
-                val calories = Regex("\"calories\"\\s*:\\s*(\\d+)").find(block)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                val protein = Regex("\"protein\"\\s*:\\s*([\\d.]+)").find(block)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
-                val carbs = Regex("\"carbs\"\\s*:\\s*([\\d.]+)").find(block)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
-                val fat = Regex("\"fat\"\\s*:\\s*([\\d.]+)").find(block)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+                val calories = Regex("\"calories\"\\s*:\\s*\"?(\\d+)\"?").find(block)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                val protein = Regex("\"protein\"\\s*:\\s*\"?([\\d.]+)\"?").find(block)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+                val carbs = Regex("\"carbs\"\\s*:\\s*\"?([\\d.]+)\"?").find(block)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+                val fat = Regex("\"fat\"\\s*:\\s*\"?([\\d.]+)\"?").find(block)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
                 val emoji = Regex("\"emoji\"\\s*:\\s*\"([^\"]*)\"").find(block)?.groupValues?.get(1)
-                val sugar = Regex("\"sugar\"\\s*:\\s*([\\d.]+)").find(block)?.groupValues?.get(1)?.toDoubleOrNull()
-                val fiber = Regex("\"fiber\"\\s*:\\s*([\\d.]+)").find(block)?.groupValues?.get(1)?.toDoubleOrNull()
-                val sodium = Regex("\"sodium\"\\s*:\\s*([\\d.]+)").find(block)?.groupValues?.get(1)?.toDoubleOrNull()
-                val servingSize = Regex("\"serving_size_grams\"\\s*:\\s*([\\d.]+)").find(block)?.groupValues?.get(1)?.toDoubleOrNull()
-                val confidence = Regex("\"confidence\"\\s*:\\s*([\\d.]+)").find(block)?.groupValues?.get(1)?.toDoubleOrNull()
+                val sugar = Regex("\"sugar\"\\s*:\\s*\"?([\\d.]+)\"?").find(block)?.groupValues?.get(1)?.toDoubleOrNull()
+                val fiber = Regex("\"fiber\"\\s*:\\s*\"?([\\d.]+)\"?").find(block)?.groupValues?.get(1)?.toDoubleOrNull()
+                val sodium = Regex("\"sodium\"\\s*:\\s*\"?([\\d.]+)\"?").find(block)?.groupValues?.get(1)?.toDoubleOrNull()
+                val servingSize = Regex("\"serving_size_grams\"\\s*:\\s*\"?([\\d.]+)\"?").find(block)?.groupValues?.get(1)?.toDoubleOrNull()
+                val confidence = Regex("\"confidence\"\\s*:\\s*\"?([\\d.]+)\"?").find(block)?.groupValues?.get(1)?.toDoubleOrNull()
                 
                 list.add(
                     FoodAnalysis(
@@ -465,4 +538,68 @@ class FoodAnalysisService(
             )
         }
     }
+
+    private fun isResponseValid(prompt: String, raw: String): Boolean {
+        return if (prompt.contains("calories")) {
+            isFoodAnalysisResponseValid(raw)
+        } else {
+            isRagResponseValid(raw)
+        }
+    }
+
+    private fun isFoodAnalysisResponseValid(raw: String): Boolean {
+        try {
+            val clean = raw
+                .replace(Regex("```json\\s*"), "")
+                .replace(Regex("```\\s*"), "")
+                .trim()
+
+            val jsonStr = if (clean.contains("{") && clean.lastIndexOf("}") > clean.indexOf("{")) {
+                clean.substring(clean.indexOf("{"), clean.lastIndexOf("}") + 1)
+            } else {
+                clean
+            }
+
+            val finalClean = jsonStr.replace(Regex(",\\s*([}\\]])"), "$1")
+            val root = Json { ignoreUnknownKeys = true }.parseToJsonElement(finalClean).jsonObject
+            val itemsArray = root["items"]?.jsonArray
+            if (itemsArray != null && itemsArray.isNotEmpty()) {
+                val firstObj = itemsArray[0].jsonObject
+                val name = firstObj["name"]?.jsonPrimitive?.content ?: "Unknown Food"
+                if (name != "Unknown Food" && name != "Food item name") {
+                    return true
+                }
+            }
+        } catch (e: Exception) {
+            // Check regex fallback
+            try {
+                val clean = raw
+                    .replace(Regex("```json\\s*"), "")
+                    .replace(Regex("```\\s*"), "")
+                    .trim()
+                val itemRegex = Regex("\\{[^}]*\\}")
+                val matches = itemRegex.findAll(clean)
+                for (match in matches) {
+                    val block = match.value
+                    val name = Regex("\"name\"\\s*:\\s*\"([^\"]*)\"").find(block)?.groupValues?.get(1)
+                    if (name != null && name.lowercase() != "food item name" && name != "Unknown Food") {
+                        return true
+                    }
+                }
+            } catch (e2: Exception) {}
+        }
+        return false
+    }
+
+    private fun isRagResponseValid(raw: String): Boolean {
+        try {
+            val clean = raw.replace(Regex("```json\\s*"), "")
+                .replace(Regex("```\\s*"), "").trim()
+            val array = Json.parseToJsonElement(clean).jsonArray
+            return array.isNotEmpty()
+        } catch (e: Exception) {
+            return false
+        }
+    }
 }
+
