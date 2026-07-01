@@ -340,14 +340,41 @@ struct GeminiService {
         headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                throw AnalysisError.httpError(http.statusCode, String(data: data, encoding: .utf8) ?? "")
+        let maxRetries = 3
+        var attempt = 0
+        var lastError: Error?
+
+        while attempt <= maxRetries {
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                    if http.statusCode == 503 || http.statusCode == 429 || http.statusCode >= 500 {
+                        attempt += 1
+                        if attempt <= maxRetries {
+                            let delaySeconds = Double(attempt)
+                            print("AI request failed with \(http.statusCode). Retrying in \(delaySeconds)s (attempt \(attempt)/\(maxRetries))")
+                            try await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
+                            continue
+                        }
+                    }
+                    throw AnalysisError.httpError(http.statusCode, String(data: data, encoding: .utf8) ?? "")
+                }
+                return data
+            } catch let e as AnalysisError {
+                throw e
+            } catch {
+                attempt += 1
+                if attempt <= maxRetries {
+                    let delaySeconds = Double(attempt)
+                    print("Network error. Retrying in \(delaySeconds)s (attempt \(attempt)/\(maxRetries))")
+                    try await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
+                    lastError = error
+                    continue
+                }
+                throw AnalysisError.networkError(lastError ?? error)
             }
-            return data
-        } catch let e as AnalysisError { throw e }
-        catch { throw AnalysisError.networkError(error) }
+        }
+        throw AnalysisError.networkError(lastError ?? URLError(.unknown))
     }
 
     // ── Parse ─────────────────────────────────────────────────
@@ -690,8 +717,42 @@ class GeminiServiceInstance {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, _) = try await URLSession.shared.data(for: request)
-        return data
+        
+        let maxRetries = 3
+        var attempt = 0
+        var lastError: Error?
+
+        while attempt <= maxRetries {
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                    if http.statusCode == 503 || http.statusCode == 429 || http.statusCode >= 500 {
+                        attempt += 1
+                        if attempt <= maxRetries {
+                            let delaySeconds = Double(attempt)
+                            print("AI request failed with \(http.statusCode). Retrying in \(delaySeconds)s (attempt \(attempt)/\(maxRetries))")
+                            try await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
+                            continue
+                        }
+                    }
+                    throw AnalysisError.httpError(http.statusCode, String(data: data, encoding: .utf8) ?? "")
+                }
+                return data
+            } catch let e as AnalysisError {
+                throw e
+            } catch {
+                attempt += 1
+                if attempt <= maxRetries {
+                    let delaySeconds = Double(attempt)
+                    print("Network error. Retrying in \(delaySeconds)s (attempt \(attempt)/\(maxRetries))")
+                    try await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
+                    lastError = error
+                    continue
+                }
+                throw AnalysisError.networkError(lastError ?? error)
+            }
+        }
+        throw AnalysisError.networkError(lastError ?? URLError(.unknown))
     }
 }
 
