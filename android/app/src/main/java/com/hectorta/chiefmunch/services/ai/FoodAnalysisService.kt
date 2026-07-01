@@ -442,12 +442,45 @@ class FoodAnalysisService(
         val reqBuilder = Request.Builder().url(url).post(reqBody)
             .header("Content-Type", "application/json")
         extraHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
-        val resp = withContext(kotlinx.coroutines.Dispatchers.IO) {
-            client.newCall(reqBuilder.build()).execute()
+        
+        var attempt = 0
+        val maxRetries = 3
+        var lastErrorCode = 0
+        var lastErrorText = ""
+
+        while (attempt <= maxRetries) {
+            try {
+                val resp = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    client.newCall(reqBuilder.build()).execute()
+                }
+                val text = resp.body?.string() ?: error("Empty response from AI")
+                if (resp.isSuccessful) return text
+                
+                lastErrorCode = resp.code
+                lastErrorText = text
+                
+                if (resp.code == 503 || resp.code == 429 || resp.code >= 500) {
+                    attempt++
+                    if (attempt <= maxRetries) {
+                        val delayMs = 1000L * attempt
+                        android.util.Log.w("FoodAnalysisService", "AI request failed with ${resp.code}. Retrying in ${delayMs}ms (attempt $attempt/$maxRetries)")
+                        kotlinx.coroutines.delay(delayMs)
+                        continue
+                    }
+                }
+                error("AI request failed ${resp.code}: $text")
+            } catch (e: java.io.IOException) {
+                attempt++
+                if (attempt <= maxRetries) {
+                    val delayMs = 1000L * attempt
+                    android.util.Log.w("FoodAnalysisService", "Network error. Retrying in ${delayMs}ms (attempt $attempt/$maxRetries)", e)
+                    kotlinx.coroutines.delay(delayMs)
+                    continue
+                }
+                throw e
+            }
         }
-        val text = resp.body?.string() ?: error("Empty response from AI")
-        if (!resp.isSuccessful) error("AI request failed ${resp.code}: $text")
-        return text
+        error("AI request failed after $maxRetries retries. Last error $lastErrorCode: $lastErrorText")
     }
 
     // ── JSON parsing ──────────────────────────────────────────────────
