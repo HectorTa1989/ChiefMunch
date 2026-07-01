@@ -126,13 +126,13 @@ fun FoodSearchScreen(
                 }
                 else -> {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(uiState.results, key = { it.id }) { entry ->
+                        items(uiState.results, key = { it.entry.id }) { result ->
                             SearchResultCard(
-                                entry = entry,
+                                result = result,
                                 onClick = {
                                     scope.launch {
-                                        vm.saveEntry(entry)
-                                        Toast.makeText(context, "${entry.name} added", Toast.LENGTH_SHORT).show()
+                                        vm.saveEntry(result.entry)
+                                        Toast.makeText(context, "${result.entry.name} added", Toast.LENGTH_SHORT).show()
                                         onBack()
                                     }
                                 }
@@ -146,7 +146,13 @@ fun FoodSearchScreen(
 }
 
 @Composable
-private fun SearchResultCard(entry: FoodEntry, onClick: () -> Unit) {
+private fun SearchResultCard(result: SearchResult, onClick: () -> Unit) {
+    val entry = result.entry
+    val sourceBadgeColor = when (result.source) {
+        "FatSecret"     -> androidx.compose.ui.graphics.Color(0xFF7C4DFF)
+        "USDA"          -> androidx.compose.ui.graphics.Color(0xFF00897B)
+        else            -> CyanAccent  // OpenFoodFacts
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -157,7 +163,23 @@ private fun SearchResultCard(entry: FoodEntry, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(entry.name, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(entry.name, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.width(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = sourceBadgeColor.copy(alpha = 0.15f)
+                ) {
+                    Text(
+                        result.source,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = sourceBadgeColor
+                        ),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
             Text(
                 "%.0f kcal · P:%.1fg · C:%.1fg · F:%.1fg".format(
                     entry.calories.toDouble(), entry.protein, entry.carbs, entry.fat
