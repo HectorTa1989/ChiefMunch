@@ -63,10 +63,20 @@ class ChatService(
         }
         val dynamicPrompt = SYSTEM_PROMPT + healthContext
 
-        val content = when (provider) {
-            AIProvider.ANTHROPIC -> callAnthropic(baseUrl, model, apiKey ?: error("No Anthropic key"), recent, dynamicPrompt)
-            AIProvider.GEMINI    -> callGemini(baseUrl, model, apiKey, recent, dynamicPrompt)
-            else                 -> callOpenAICompat(baseUrl, provider, model, apiKey, recent, dynamicPrompt)
+        val content = try {
+            when (provider) {
+                AIProvider.ANTHROPIC -> callAnthropic(baseUrl, model, apiKey ?: error("No Anthropic key"), recent, dynamicPrompt)
+                AIProvider.GEMINI    -> callGemini(baseUrl, model, apiKey, recent, dynamicPrompt)
+                else                 -> callOpenAICompat(baseUrl, provider, model, apiKey, recent, dynamicPrompt)
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("ChatService", "Primary provider chat failed, falling back to Cloudflare Proxy", e)
+            try {
+                callCloudflareChat(recent, dynamicPrompt)
+            } catch (cloudflareEx: Exception) {
+                android.util.Log.e("ChatService", "Cloudflare proxy chat also failed", cloudflareEx)
+                throw e
+            }
         }
 
         return ChatMessage(
@@ -157,5 +167,29 @@ class ChatService(
         val text = resp.body?.string() ?: error("Empty response")
         if (!resp.isSuccessful) error("Chat request failed ${resp.code}: $text")
         return text
+    }
+
+    private fun callCloudflareChat(msgs: List<ChatMessage>, systemPrompt: String): String {
+        val url = "https://chiefmunch-email-worker.hectorta1989.workers.dev/proxy-cloudflare-ai"
+        val body = buildJsonObject {
+            putJsonArray("messages") {
+                addJsonObject { put("role", "system"); put("content", systemPrompt) }
+                msgs.forEach { m ->
+                    addJsonObject {
+                        put("role", if (m.isFromUser) "user" else "assistant")
+                        put("content", m.content)
+                    }
+                }
+            }
+        }
+        val resp = post(url, body.toString(), emptyMap())
+        val responseElement = Json.parseToJsonElement(resp).jsonObject["response"]
+            ?: error("Invalid Cloudflare AI response: missing response field")
+        
+        return if (responseElement is JsonPrimitive) {
+            responseElement.content
+        } else {
+            responseElement.toString()
+        }
     }
 }
