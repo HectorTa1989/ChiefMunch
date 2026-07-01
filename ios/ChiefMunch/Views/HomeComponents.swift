@@ -106,13 +106,14 @@ private struct DayCell: View {
 struct CalorieCard: View {
     let consumed: Int
     let goal: Int
+    var exercise: Int = 0
     var rebalancedMessage: String = ""
     var isRebalanced: Bool = false
     var isOver: Bool = false
     let onTap: (() -> Void)?
 
-    private var remaining: Int { max(0, goal - consumed) }
-    private var progress: CGFloat { goal > 0 ? CGFloat(consumed) / CGFloat(goal) : 0 }
+    private var remaining: Int { max(0, goal - consumed + exercise) }
+    private var progress: CGFloat { goal > 0 ? CGFloat(max(0, consumed - exercise)) / CGFloat(goal) : 0 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -195,12 +196,34 @@ struct MacroRingsRow: View {
     let protein: Int; let proteinGoal: Int
     let carbs: Int;   let carbsGoal: Int
     let fat: Int;     let fatGoal: Int
+    var fiber: Double = 0.0
+    var fiberGoal: Int = 28
 
     var body: some View {
-        HStack(spacing: 0) {
-            MacroRingCell(label: "Protein", amount: protein, goal: proteinGoal, unit: "g")
-            MacroRingCell(label: "Carbs",   amount: carbs,   goal: carbsGoal,   unit: "g")
-            MacroRingCell(label: "Fats",    amount: fat,     goal: fatGoal,     unit: "g")
+        VStack(spacing: 14) {
+            HStack(spacing: 0) {
+                MacroRingCell(label: "Protein", amount: protein, goal: proteinGoal, unit: "g")
+                MacroRingCell(label: "Carbs",   amount: carbs,   goal: carbsGoal,   unit: "g")
+                MacroRingCell(label: "Fats",    amount: fat,     goal: fatGoal,     unit: "g")
+            }
+            // Fiber progress bar
+            VStack(spacing: 4) {
+                HStack {
+                    Text("Fiber").font(.system(size: 12, weight: .medium)).foregroundColor(textSecondary)
+                    Spacer()
+                    Text("\(String(format: "%g", fiber))g / \(fiberGoal)g")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(fiber >= Double(fiberGoal) ? cyanAccent : textMuted)
+                }
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 3).fill(bgOverlay).frame(height: 6)
+                        RoundedRectangle(cornerRadius: 3).fill(cyanAccent)
+                            .frame(width: geo.size.width * min(1.0, CGFloat(fiber) / CGFloat(fiberGoal)), height: 6)
+                    }
+                }.frame(height: 6)
+            }
+            .padding(.horizontal, 12)
         }
         .padding(.vertical, 20)
         .padding(.horizontal, 8)
@@ -370,10 +393,12 @@ private struct FoodEntryRowView: View {
 struct LogFoodSheet: View {
     let onDismiss: () -> Void
     let onPhotoScan: () -> Void
+    var onGallery: (() -> Void)? = nil
     let onBarcode: () -> Void
     let onVoice: () -> Void
     let onManual: () -> Void
     let onRecent: () -> Void
+    let onQuickAdd: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -390,15 +415,19 @@ struct LogFoodSheet: View {
                 .padding(.bottom, 16)
 
             VStack(spacing: 0) {
-                LogOptionRow(icon: "camera.fill",    label: "AI Photo Scanner", action: onPhotoScan)
+                LogOptionRow(icon: "camera.fill",       label: "AI Photo Scanner",    action: onPhotoScan)
                 Divider().background(bgOverlay)
-                LogOptionRow(icon: "barcode.viewfinder", label: "Barcode Scan",   action: onBarcode)
+                LogOptionRow(icon: "photo.on.rectangle",label: "Photo from Gallery",  action: onGallery ?? {})
                 Divider().background(bgOverlay)
-                LogOptionRow(icon: "mic.fill",       label: "Voice Entry",      action: onVoice)
+                LogOptionRow(icon: "barcode.viewfinder", label: "Barcode Scan",        action: onBarcode)
                 Divider().background(bgOverlay)
-                LogOptionRow(icon: "magnifyingglass",label: "Manual Search",    action: onManual)
+                LogOptionRow(icon: "mic.fill",          label: "Voice Entry",          action: onVoice)
                 Divider().background(bgOverlay)
-                LogOptionRow(icon: "fork.knife",     label: "Recent Meals",     action: onRecent)
+                LogOptionRow(icon: "magnifyingglass",   label: "Manual Search",        action: onManual)
+                Divider().background(bgOverlay)
+                LogOptionRow(icon: "plus.circle.fill",  label: "Quick Add",            action: onQuickAdd)
+                Divider().background(bgOverlay)
+                LogOptionRow(icon: "fork.knife",        label: "Recent Meals",         action: onRecent)
             }
             .background(bgSurface)
             .cornerRadius(16)
@@ -674,6 +703,105 @@ struct WeightSliderDialog: View {
             .padding(.bottom, 24)
         }
         .background(bgBase)
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+// MARK: - Health Score Card
+// ─────────────────────────────────────────────────────────────
+
+struct HealthScoreCard: View {
+    let score: Int
+    let grade: String
+
+    private var gradeColor: Color {
+        switch grade {
+        case "A": return Color(hex: 0x4ECDC4)
+        case "B": return Color(hex: 0x00D4D4)
+        case "C": return Color(hex: 0xFFC857)
+        case "D": return Color(hex: 0xFF6B35)
+        default:  return Color(hex: 0xEE4B6A)
+        }
+    }
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Daily Health Score")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(textSecondary)
+                Text("\(score) / 100")
+                    .font(.system(size: 22, weight: .black))
+                    .foregroundColor(textPrimary)
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 3).fill(bgOverlay).frame(height: 6)
+                        RoundedRectangle(cornerRadius: 3).fill(gradeColor)
+                            .frame(width: geo.size.width * min(1.0, CGFloat(score) / 100.0), height: 6)
+                            .animation(.easeInOut(duration: 0.8), value: score)
+                    }
+                }
+                .frame(width: 180, height: 6)
+            }
+            Spacer()
+            ZStack {
+                Circle().fill(gradeColor.opacity(0.15)).frame(width: 56, height: 56)
+                Text(grade)
+                    .font(.system(size: 24, weight: .black))
+                    .foregroundColor(gradeColor)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+        .background(bgSurface)
+        .cornerRadius(16)
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(bgOverlay, lineWidth: 1))
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+// MARK: - Exercise Quick Card (home dashboard widget)
+// ─────────────────────────────────────────────────────────────
+
+struct ExerciseQuickCard: View {
+    let caloriesBurned: Int
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: "dumbbell.fill")
+                        .foregroundColor(Color(hex: 0x00D4D4))
+                        .font(.system(size: 16))
+                    Text("Exercise")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(Color(hex: 0xA1A1AA))
+                    Spacer()
+                }
+                if caloriesBurned > 0 {
+                    Text("-\(caloriesBurned) kcal")
+                        .font(.system(size: 20, weight: .black))
+                        .foregroundColor(Color(hex: 0x00D4D4))
+                    Text("burned today")
+                        .font(.system(size: 11))
+                        .foregroundColor(Color(hex: 0x52525B))
+                } else {
+                    Text("Log workout")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(Color(hex: 0x52525B))
+                    Text("Tap to add")
+                        .font(.system(size: 11))
+                        .foregroundColor(Color(hex: 0x52525B))
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(hex: 0x0C0C0F))
+            .cornerRadius(16)
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color(hex: 0x27272A), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 }
 

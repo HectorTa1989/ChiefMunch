@@ -12,6 +12,7 @@ struct HomeView: View {
     @Environment(HealthKitManager.self)  private var healthKit
     @Environment(WeightStore.self)  private var weightStore
     @Environment(WaterStore.self)   private var waterStore
+    @Environment(CustomFoodStore.self) private var customFoodStore
 
     @AppStorage(AppThemeColor.storageKey) private var themeColorRaw = AppThemeColor.defaultColor.rawValue
     @AppStorage("useMetric") private var useMetric = true
@@ -24,6 +25,9 @@ struct HomeView: View {
     @State private var showVoice = false
     @State private var showManual = false
     @State private var showRecent = false
+    @State private var showQuickAdd = false
+    @State private var showExercise = false
+    @State private var showGalleryAnalysis = false
     @State private var analyzingResultGroup: FoodAnalysisResultGroup? = nil
     @State private var showWeightSlider = false
     @State private var healthInsight: HealthInsight? = nil
@@ -92,6 +96,54 @@ struct HomeView: View {
     private var totalProtein:  Int    { dayEntries.reduce(0.0) { $0 + $1.protein }.toInt() }
     private var totalCarbs:    Int    { dayEntries.reduce(0.0) { $0 + $1.carbs }.toInt() }
     private var totalFat:      Int    { dayEntries.reduce(0.0) { $0 + $1.fat }.toInt() }
+    private var totalFiber:    Double { dayEntries.compactMap { $0.fiber }.reduce(0, +) }
+
+    private var exerciseCalsBurned: Int {
+        let logs = (UserDefaults.standard.array(forKey: "exerciseLogs") as? [[String: Any]]) ?? []
+        let today = Calendar.current.startOfDay(for: Date())
+        return logs.compactMap { dict -> Int? in
+            guard let ts = dict["timestamp"] as? Double,
+                  let cals = dict["caloriesBurned"] as? Int else { return nil }
+            let date = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: ts))
+            return date == today ? cals : nil
+        }.reduce(0, +)
+    }
+
+    private var logStreak: Int {
+        let cal = Calendar.current
+        var count = 0
+        var checkDay = cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: Date()))!
+        while true {
+            let hasLog = foodStore.entries.contains { cal.isDate($0.timestamp, inSameDayAs: checkDay) }
+            if !hasLog { break }
+            count += 1
+            checkDay = cal.date(byAdding: .day, value: -1, to: checkDay)!
+        }
+        let todayHasLog = dayEntries.isEmpty == false
+        return todayHasLog ? count + 1 : count
+    }
+
+    private var healthScore: Int {
+        var score = 0
+        let calRatio = calorieGoal > 0 ? Float(totalCalories) / Float(calorieGoal) : 0
+        if calRatio >= 0.85 && calRatio <= 1.15 { score += 30 } else if calRatio >= 0.70 && calRatio <= 1.30 { score += 15 }
+        let protRatio = proteinGoal > 0 ? min(1.0, Float(totalProtein) / Float(proteinGoal)) : 0
+        score += Int(protRatio * 25)
+        let waterRatio = min(1.0, Float(waterStore.todayIntake()) / 1500.0)
+        score += Int(waterRatio * 20)
+        if logStreak >= 3 { score += 15 } else if logStreak >= 1 { score += 8 }
+        if exerciseCalsBurned > 0 { score += 10 }
+        return min(100, max(0, score))
+    }
+    private var healthGrade: String {
+        switch healthScore {
+        case 90...: return "A"
+        case 75...: return "B"
+        case 55...: return "C"
+        case 35...: return "D"
+        default:    return "F"
+        }
+    }
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -99,12 +151,27 @@ struct HomeView: View {
 
             ScrollView {
                 VStack(spacing: 12) {
-                    // Title
-                    Text("ChiefMunch")
-                        .font(.system(size: 28, weight: .black))
-                        .foregroundColor(Color(hex: 0xFAFAFA))
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, 56)
+            // Title + streak badge
+                    HStack(spacing: 10) {
+                        Spacer()
+                        Text("ChiefMunch")
+                            .font(.system(size: 28, weight: .black))
+                            .foregroundColor(Color(hex: 0xFAFAFA))
+                        if logStreak >= 1 {
+                            HStack(spacing: 4) {
+                                Text("🔥")
+                                Text("\(logStreak)d")
+                                    .font(.system(size: 13, weight: .black))
+                                    .foregroundColor(Color(hex: 0xFF6B35))
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color(hex: 0xFF6B35).opacity(0.15))
+                            .cornerRadius(20)
+                        }
+                        Spacer()
+                    }
+                    .padding(.top, 56)
 
                     // Week strip
                     WeekEnergyStrip(
@@ -125,6 +192,7 @@ struct HomeView: View {
                     CalorieCard(
                         consumed: totalCalories,
                         goal: displayCalorieGoal,
+                        exercise: exerciseCalsBurned,
                         rebalancedMessage: weeklyRollingState.rebalancedMessage,
                         isRebalanced: weeklyRollingEnabled && weeklyRollingState.adjustedDailyGoal > 0 && weeklyRollingState.adjustedDailyGoal != calorieGoal,
                         isOver: weeklyRollingState.isOver,
@@ -136,9 +204,14 @@ struct HomeView: View {
                     MacroRingsRow(
                         protein: totalProtein, proteinGoal: proteinGoal,
                         carbs: totalCarbs,     carbsGoal: carbsGoal,
-                        fat: totalFat,         fatGoal: fatGoal
+                        fat: totalFat,         fatGoal: fatGoal,
+                        fiber: totalFiber,     fiberGoal: 28
                     )
                     .padding(.horizontal, 16)
+
+                    // Health Score
+                    HealthScoreCard(score: healthScore, grade: healthGrade)
+                        .padding(.horizontal, 16)
 
                     // Quick Track Section
                     VStack(alignment: .leading, spacing: 8) {
@@ -166,6 +239,13 @@ struct HomeView: View {
                             )
                             .frame(maxWidth: .infinity)
                         }
+                        .padding(.horizontal, 16)
+
+                        // Exercise quick card
+                        ExerciseQuickCard(
+                            caloriesBurned: exerciseCalsBurned,
+                            onTap: { showExercise = true }
+                        )
                         .padding(.horizontal, 16)
                     }
 
@@ -211,12 +291,34 @@ struct HomeView: View {
             LogFoodSheet(
                 onDismiss: { showLogSheet = false },
                 onPhotoScan: { showLogSheet = false; checkQuotaAndOpen { showCamera = true } },
+                onGallery:   { showLogSheet = false; showGalleryAnalysis = true },
                 onBarcode:   { showLogSheet = false; showBarcode = true },
                 onVoice:     { showLogSheet = false; checkQuotaAndOpen { showVoice = true } },
                 onManual:    { showLogSheet = false; showManual = true },
-                onRecent:    { showLogSheet = false; showRecent = true }
+                onRecent:    { showLogSheet = false; showRecent = true },
+                onQuickAdd:  { showLogSheet = false; showQuickAdd = true }
             )
             .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showExercise) {
+            ExerciseSheet()
+                .presentationDetents([.large])
+        }
+        .sheet(isPresented: $showGalleryAnalysis) {
+            GalleryPhotoAnalysisSheet(
+                onResult: { results, image in
+                    showGalleryAnalysis = false
+                    analyzingResultGroup = FoodAnalysisResultGroup(
+                        items: results,
+                        capturedImage: image,
+                        widthCm: nil,
+                        heightCm: nil
+                    )
+                },
+                onDismiss: { showGalleryAnalysis = false }
+            )
+            .environment(foodStore)
+            .environment(storeManager)
         }
         .sheet(isPresented: $showCamera) {
             CameraCaptureSheet(
@@ -355,6 +457,21 @@ struct HomeView: View {
                 }
             )
             .presentationDetents([.medium])
+        }
+        .sheet(isPresented: $showQuickAdd) {
+            QuickAddSheet(onSave: { entry in
+                foodStore.add(entry)
+                showQuickAdd = false
+            }, onDismiss: {
+                showQuickAdd = false
+            })
+        }
+        .sheet(isPresented: $showRecent) {
+            RecentsAndCustomFoodsSheet(onDismiss: {
+                showRecent = false
+            })
+            .environment(foodStore)
+            .environment(customFoodStore)
         }
         .sheet(isPresented: $showPaywall) { PaywallView() }
         .task {
