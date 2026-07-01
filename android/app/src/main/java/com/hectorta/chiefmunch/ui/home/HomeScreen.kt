@@ -1,5 +1,8 @@
 package com.hectorta.chiefmunch.ui.home
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -47,6 +50,17 @@ fun HomeScreen(container: AppContainer, nav: NavController) {
     val uiState by vm.uiState.collectAsState()
     var showLogSheet by remember { mutableStateOf(false) }
     var showWeightSliderDialog by remember { mutableStateOf(false) }
+    var galleryUri by remember { mutableStateOf<android.net.Uri?>(null) }
+
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            galleryUri = uri
+            nav.currentBackStackEntry?.savedStateHandle?.set("gallery_uri", uri.toString())
+            nav.navigate("camera_scan")
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -57,19 +71,47 @@ fun HomeScreen(container: AppContainer, nav: NavController) {
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 120.dp)
         ) {
-            // ── App title
+            // ── App title + streak badge
             item {
-                Text(
-                    text = "ChiefMunch",
-                    style = MaterialTheme.typography.headlineLarge.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        color = TextPrimary
-                    ),
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 56.dp, start = 20.dp, end = 20.dp, bottom = 4.dp),
-                    textAlign = TextAlign.Center
-                )
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "ChiefMunch",
+                        style = MaterialTheme.typography.headlineLarge.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            color = TextPrimary
+                        ),
+                        textAlign = TextAlign.Center
+                    )
+                    if (uiState.logStreak >= 1) {
+                        Spacer(Modifier.width(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color(0xFFFF6B35).copy(alpha = 0.15f),
+                            modifier = Modifier.clip(RoundedCornerShape(20.dp))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("🔥", style = MaterialTheme.typography.labelLarge)
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    "${uiState.logStreak}d",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFFFF6B35)
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // ── Week strip
@@ -121,6 +163,19 @@ fun HomeScreen(container: AppContainer, nav: NavController) {
                     carbsGoal = uiState.carbsGoal,
                     fat = uiState.totalFat,
                     fatGoal = uiState.fatGoal,
+                    fiber = uiState.totalFiber,
+                    fiberGoal = uiState.fiberGoal,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
+
+            item { Spacer(Modifier.height(12.dp)) }
+
+            // ── Health Score card
+            item {
+                HealthScoreCard(
+                    score = uiState.healthScore,
+                    grade = uiState.healthGrade,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
             }
@@ -310,6 +365,54 @@ fun HomeScreen(container: AppContainer, nav: NavController) {
                             }
                         }
                     }
+                    // Exercise card
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = BgSurface),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .border(1.dp, BgOverlay, RoundedCornerShape(16.dp))
+                            .clickable { nav.navigate("exercise") }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Start,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.FitnessCenter,
+                                    contentDescription = null,
+                                    tint = CyanAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "Exercise",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextSecondary
+                                    )
+                                )
+                            }
+                            Text(
+                                text = if (uiState.exerciseCalsBurned > 0) "-${uiState.exerciseCalsBurned} kcal" else "Log workout",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (uiState.exerciseCalsBurned > 0) CyanAccent else TextMuted
+                                )
+                            )
+                            Text(
+                                text = if (uiState.exerciseCalsBurned > 0) "burned today" else "Tap to add",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextMuted
+                            )
+                        }
+                    }
                 }
             }
 
@@ -345,15 +448,29 @@ fun HomeScreen(container: AppContainer, nav: NavController) {
             Icon(Icons.Default.Add, contentDescription = "Log food", modifier = Modifier.size(28.dp))
         }
 
+        var showQuickAddDialog by remember { mutableStateOf(false) }
+
         // ── Log food bottom sheet
         if (showLogSheet) {
             LogFoodSheet(
                 onDismiss = { showLogSheet = false },
                 onPhotoScan = { showLogSheet = false; nav.navigate("camera_scan") },
+                onGallery   = { showLogSheet = false; galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                 onBarcode   = { showLogSheet = false; nav.navigate("barcode_scan") },
                 onVoice     = { showLogSheet = false; nav.navigate("voice_entry") },
                 onManual    = { showLogSheet = false; nav.navigate("food_search") },
-                onRecent    = { showLogSheet = false; nav.navigate("recent_meals") }
+                onRecent    = { showLogSheet = false; nav.navigate("recent_meals") },
+                onQuickAdd  = { showLogSheet = false; showQuickAddDialog = true }
+            )
+        }
+
+        if (showQuickAddDialog) {
+            QuickAddDialog(
+                onSave = { name, calories, protein, carbs, fat, mealType ->
+                    vm.quickAddFood(name, calories, protein, carbs, fat, mealType)
+                    showQuickAddDialog = false
+                },
+                onDismiss = { showQuickAddDialog = false }
             )
         }
 
@@ -577,15 +694,17 @@ fun MacroRingsRow(
     protein: Int, proteinGoal: Int,
     carbs: Int,   carbsGoal: Int,
     fat: Int,     fatGoal: Int,
+    fiber: Double = 0.0, fiberGoal: Int = 28,
     modifier: Modifier = Modifier
 ) {
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(BgSurface)
             .border(1.dp, BgOverlay, RoundedCornerShape(16.dp))
-            .padding(vertical = 20.dp, horizontal = 8.dp)
+            .padding(vertical = 20.dp, horizontal = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -594,6 +713,29 @@ fun MacroRingsRow(
             MacroRing("Protein", protein, proteinGoal, "g")
             MacroRing("Carbs",   carbs,   carbsGoal,   "g")
             MacroRing("Fats",    fat,     fatGoal,      "g")
+        }
+        // Fiber progress bar
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Fiber", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                Text(
+                    "${"%g".format(fiber)}g / ${fiberGoal}g",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (fiber >= fiberGoal) CyanAccent else TextMuted
+                )
+            }
+            LinearProgressIndicator(
+                progress = { (fiber / fiberGoal).toFloat().coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                color = CyanAccent,
+                trackColor = BgOverlay
+            )
         }
     }
 }
@@ -775,10 +917,12 @@ private fun FoodEntryRow(entry: FoodEntry, onClick: () -> Unit) {
 fun LogFoodSheet(
     onDismiss: () -> Unit,
     onPhotoScan: () -> Unit,
+    onGallery: () -> Unit,
     onBarcode: () -> Unit,
     onVoice: () -> Unit,
     onManual: () -> Unit,
-    onRecent: () -> Unit
+    onRecent: () -> Unit,
+    onQuickAdd: () -> Unit
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -800,15 +944,19 @@ fun LogFoodSheet(
             )
             Spacer(Modifier.height(8.dp))
 
-            LogOption(Icons.Default.CameraAlt, "AI Photo Scanner",  onPhotoScan)
+            LogOption(Icons.Default.CameraAlt,      "AI Photo Scanner",    onPhotoScan)
             HorizontalDivider(color = BgOverlay)
-            LogOption(Icons.Default.QrCodeScanner, "Barcode Scan",  onBarcode)
+            LogOption(Icons.Default.PhotoLibrary,   "Photo from Gallery",  onGallery)
             HorizontalDivider(color = BgOverlay)
-            LogOption(Icons.Default.Mic, "Voice Entry",             onVoice)
+            LogOption(Icons.Default.QrCodeScanner,  "Barcode Scan",        onBarcode)
             HorizontalDivider(color = BgOverlay)
-            LogOption(Icons.Default.Search, "Manual Search",        onManual)
+            LogOption(Icons.Default.Mic,            "Voice Entry",         onVoice)
             HorizontalDivider(color = BgOverlay)
-            LogOption(Icons.Default.RestaurantMenu, "Recent Meals", onRecent)
+            LogOption(Icons.Default.Search,         "Manual Search",       onManual)
+            HorizontalDivider(color = BgOverlay)
+            LogOption(Icons.Default.Add,            "Quick Add",           onQuickAdd)
+            HorizontalDivider(color = BgOverlay)
+            LogOption(Icons.Default.RestaurantMenu, "Recent Meals",        onRecent)
             HorizontalDivider(color = BgOverlay)
 
             Spacer(Modifier.height(12.dp))
@@ -956,4 +1104,245 @@ fun WeightSliderDialog(
             }
         }
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QuickAddDialog(
+    onSave: (String, Int, Double, Double, Double, MealType) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var calories by remember { mutableStateOf("") }
+    var protein by remember { mutableStateOf("") }
+    var carbs by remember { mutableStateOf("") }
+    var fat by remember { mutableStateOf("") }
+    var selectedMeal by remember { mutableStateOf(MealType.BREAKFAST) }
+    var expandedMealDropdown by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = BgSurface,
+        title = {
+            Text(
+                "Quick Add",
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Food Name (optional)", color = TextMuted) },
+                    placeholder = { Text("Quick Add", color = TextMuted) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        focusedBorderColor = CyanAccent,
+                        unfocusedBorderColor = BgOverlay
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = calories,
+                        onValueChange = { calories = it.filter { char -> char.isDigit() } },
+                        label = { Text("Calories", color = TextMuted) },
+                        placeholder = { Text("0", color = TextMuted) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            focusedBorderColor = CyanAccent,
+                            unfocusedBorderColor = BgOverlay
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    OutlinedTextField(
+                        value = protein,
+                        onValueChange = { protein = it.filter { char -> char.isDigit() || char == '.' } },
+                        label = { Text("Protein (g)", color = TextMuted) },
+                        placeholder = { Text("0", color = TextMuted) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            focusedBorderColor = CyanAccent,
+                            unfocusedBorderColor = BgOverlay
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = carbs,
+                        onValueChange = { carbs = it.filter { char -> char.isDigit() || char == '.' } },
+                        label = { Text("Carbs (g)", color = TextMuted) },
+                        placeholder = { Text("0", color = TextMuted) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            focusedBorderColor = CyanAccent,
+                            unfocusedBorderColor = BgOverlay
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    OutlinedTextField(
+                        value = fat,
+                        onValueChange = { fat = it.filter { char -> char.isDigit() || char == '.' } },
+                        label = { Text("Fat (g)", color = TextMuted) },
+                        placeholder = { Text("0", color = TextMuted) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            focusedBorderColor = CyanAccent,
+                            unfocusedBorderColor = BgOverlay
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                ExposedDropdownMenuBox(
+                    expanded = expandedMealDropdown,
+                    onExpandedChange = { expandedMealDropdown = !expandedMealDropdown },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        readOnly = true,
+                        value = selectedMeal.name.lowercase().replaceFirstChar { it.uppercase() },
+                        onValueChange = {},
+                        label = { Text("Meal", color = TextMuted) },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedMealDropdown) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            focusedBorderColor = CyanAccent,
+                            unfocusedBorderColor = BgOverlay
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = expandedMealDropdown,
+                        onDismissRequest = { expandedMealDropdown = false }
+                    ) {
+                        MealType.entries.forEach { meal ->
+                            DropdownMenuItem(
+                                text = { Text(meal.name.lowercase().replaceFirstChar { it.uppercase() }, color = TextPrimary) },
+                                onClick = {
+                                    selectedMeal = meal
+                                    expandedMealDropdown = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        name,
+                        calories.toIntOrNull() ?: 0,
+                        protein.toDoubleOrNull() ?: 0.0,
+                        carbs.toDoubleOrNull() ?: 0.0,
+                        fat.toDoubleOrNull() ?: 0.0,
+                        selectedMeal
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = BgBase)
+            ) {
+                Text("Add to Log", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = TextMuted)
+            }
+        }
+    )
+}
+
+// ─────────────────────────────────────────────────────────────
+// Health Score Card
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+fun HealthScoreCard(
+    score: Int,
+    grade: String,
+    modifier: Modifier = Modifier
+) {
+    val gradeColor = when (grade) {
+        "A" -> Color(0xFF4ECDC4)
+        "B" -> CyanAccent
+        "C" -> Color(0xFFFFC857)
+        "D" -> Color(0xFFFF6B35)
+        else -> Color(0xFFEE4B6A)
+    }
+    val animatedScore by animateFloatAsState(
+        targetValue = score.toFloat(),
+        animationSpec = tween(durationMillis = 800, easing = FastOutSlowInEasing),
+        label = "health_score"
+    )
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(BgSurface)
+            .border(1.dp, BgOverlay, RoundedCornerShape(16.dp))
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Daily Health Score", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+            Text(
+                "${animatedScore.toInt()} / 100",
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    color = TextPrimary
+                )
+            )
+            LinearProgressIndicator(
+                progress = { (animatedScore / 100f).coerceIn(0f, 1f) },
+                modifier = Modifier.width(180.dp).height(6.dp).clip(RoundedCornerShape(3.dp)),
+                color = gradeColor,
+                trackColor = BgOverlay
+            )
+        }
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(56.dp)
+                .background(gradeColor.copy(alpha = 0.15f), CircleShape)
+        ) {
+            Text(
+                grade,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    color = gradeColor
+                )
+            )
+        }
+    }
 }

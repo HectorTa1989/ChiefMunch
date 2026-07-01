@@ -6,6 +6,8 @@ import com.hectorta.chiefmunch.AppContainer
 import com.hectorta.chiefmunch.models.FoodEntry
 import com.hectorta.chiefmunch.models.MealType
 import com.hectorta.chiefmunch.models.UserProfile
+import com.hectorta.chiefmunch.models.FoodSource
+import com.hectorta.chiefmunch.models.ExerciseEntry
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
@@ -63,17 +65,21 @@ data class HomeUiState(
     // Feature 2 — location context saved for camera screen
     val nearbyRestaurant: String? = null,
     val waterIntakeMl: Int = 0,
-    val weightLogKg: Double? = null
+    val weightLogKg: Double? = null,
+    val exerciseCalsBurned: Int = 0,
+    val logStreak: Int = 0
 ) {
     val totalCalories: Int   get() = todayEntries.sumOf { it.calories }
     val totalProtein:  Int   get() = todayEntries.sumOf { it.protein }.toInt()
     val totalCarbs:    Int   get() = todayEntries.sumOf { it.carbs }.toInt()
     val totalFat:      Int   get() = todayEntries.sumOf { it.fat }.toInt()
+    val totalFiber:    Double get() = todayEntries.sumNotNull { it.fiber }
 
     val calorieGoal:  Int get() = profile?.effectiveCalories ?: 2000
     val proteinGoal:  Int get() = profile?.effectiveProtein  ?: 150
     val carbsGoal:    Int get() = profile?.effectiveCarbs    ?: 200
     val fatGoal:      Int get() = profile?.effectiveFat      ?: 65
+    val fiberGoal:    Int get() = 28 // FDA recommended daily fiber
 
     /** If weekly rolling is enabled, show the adjusted goal; else the plain goal */
     val displayCalorieGoal: Int get() =
@@ -81,12 +87,34 @@ data class HomeUiState(
             weeklyRolling.adjustedDailyGoal
         else calorieGoal
 
-    val remainingCalories: Int get() = (displayCalorieGoal - totalCalories).coerceAtLeast(0)
+    /** Remaining = goal - consumed + exercise burned (exercise earns back calories) */
+    val remainingCalories: Int get() = (displayCalorieGoal - totalCalories + exerciseCalsBurned).coerceAtLeast(0)
 
     val entriesByMeal: Map<MealType, List<FoodEntry>>
         get() = MealType.entries.associateWith { meal ->
             todayEntries.filter { it.mealType == meal }
         }
+
+    /** 0-100 health score based on: calories ±15% (30pts), protein (25pts), water (20pts), streak (15pts), exercise (10pts) */
+    val healthScore: Int get() {
+        var score = 0
+        val calRatio = if (calorieGoal > 0) totalCalories.toFloat() / calorieGoal else 0f
+        if (calRatio in 0.85f..1.15f) score += 30 else if (calRatio in 0.70f..1.30f) score += 15
+        val protRatio = if (proteinGoal > 0) totalProtein.toFloat() / proteinGoal else 0f
+        score += (protRatio.coerceIn(0f, 1f) * 25).toInt()
+        val waterRatio = waterIntakeMl.toFloat() / 1500f
+        score += (waterRatio.coerceIn(0f, 1f) * 20).toInt()
+        if (logStreak >= 3) score += 15 else if (logStreak >= 1) score += 8
+        if (exerciseCalsBurned > 0) score += 10
+        return score.coerceIn(0, 100)
+    }
+    val healthGrade: String get() = when {
+        healthScore >= 90 -> "A"
+        healthScore >= 75 -> "B"
+        healthScore >= 55 -> "C"
+        healthScore >= 35 -> "D"
+        else -> "F"
+    }
 }
 
 class HomeViewModel(private val container: AppContainer) : ViewModel() {
@@ -111,7 +139,8 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             _selectedDate,
             container.prefs.weeklyRollingEnabled,
             container.prefs.waterLogs,
-            container.weightRepository.latest
+            container.weightRepository.latest,
+            container.prefs.exerciseLogs
         ) { array ->
             val profile = array[0] as UserProfile?
             @Suppress("UNCHECKED_CAST")
@@ -123,12 +152,33 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             @Suppress("UNCHECKED_CAST")
             val waterLogsMap = array[5] as Map<String, Int>
             val latestWeight = array[6] as com.hectorta.chiefmunch.models.WeightEntry?
+            @Suppress("UNCHECKED_CAST")
+            val exerciseLogs = array[7] as List<ExerciseEntry>
 
             val zone = ZoneId.systemDefault()
             val today = LocalDate.now()
             val dayEntries = entries
                 .filter { it.timestamp.atZone(zone).toLocalDate() == day }
                 .sortedByDescending { it.timestamp }
+
+            // Exercise calories burned today
+            val todayExerciseCals = exerciseLogs
+                .filter { it.timestamp.atZone(zone).toLocalDate() == today }
+                .sumOf { it.caloriesBurned }
+
+            // Log streak: count consecutive days before today with at least one food entry
+            val streak = run {
+                var count = 0
+                var checkDay = today.minusDays(1)
+                while (true) {
+                    val hasLog = entries.any { it.timestamp.atZone(zone).toLocalDate() == checkDay }
+                    if (!hasLog) break
+                    count++
+                    checkDay = checkDay.minusDays(1)
+                }
+                // Add today if already logged something
+                if (dayEntries.isNotEmpty()) count + 1 else count
+            }
 
             // Feature 3: weekly rolling calculation
             val baseGoal = profile?.effectiveCalories ?: 2000
@@ -166,7 +216,9 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                 favoriteKeys = favKeys,
                 weeklyRolling = weeklyRolling,
                 waterIntakeMl = waterIntake,
-                weightLogKg = weightKg
+                weightLogKg = weightKg,
+                exerciseCalsBurned = todayExerciseCals,
+                logStreak = streak
             )
         }
             .onEach { _uiState.value = it }
@@ -263,6 +315,40 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             )
         }
     }
+
+    fun quickAddFood(name: String, calories: Int, protein: Double, carbs: Double, fat: Double, mealType: MealType) {
+        viewModelScope.launch {
+            val entry = FoodEntry(
+                name = name.ifBlank { "Quick Add" },
+                calories = calories,
+                protein = protein,
+                carbs = carbs,
+                fat = fat,
+                mealType = mealType,
+                timestamp = java.time.Instant.now(),
+                source = FoodSource.MANUAL
+            )
+            container.foodRepository.addEntry(entry)
+        }
+    }
+
+    fun logExercise(entry: ExerciseEntry) {
+        viewModelScope.launch {
+            val current = container.prefs.exerciseLogs.first().toMutableList()
+            current.add(0, entry)
+            container.prefs.setExerciseLogs(current)
+        }
+    }
+
+    fun deleteExercise(entry: ExerciseEntry) {
+        viewModelScope.launch {
+            val current = container.prefs.exerciseLogs.first().filter { it.id != entry.id }
+            container.prefs.setExerciseLogs(current)
+        }
+    }
 }
 
 private fun Int.formatSteps(): String = "%,d".format(this)
+
+private fun List<FoodEntry>.sumNotNull(selector: (FoodEntry) -> Double?): Double =
+    this.mapNotNull(selector).sum()
