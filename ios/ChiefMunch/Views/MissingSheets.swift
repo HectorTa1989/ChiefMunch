@@ -351,3 +351,611 @@ private extension View {
             .tint(Color(hex: 0x00D4D4))
     }
 }
+
+// ─────────────────────────────────────────────────────────────
+// MARK: - Quick Add Sheet
+// ─────────────────────────────────────────────────────────────
+
+struct QuickAddSheet: View {
+    let onSave: (FoodEntry) -> Void
+    let onDismiss: () -> Void
+
+    @State private var name      = ""
+    @State private var calories  = ""
+    @State private var protein   = ""
+    @State private var carbs     = ""
+    @State private var fat       = ""
+    @State private var mealType  = MealType.currentMeal
+
+    var body: some View {
+        NavigationStack {
+            ZStack { bgBase.ignoresSafeArea()
+                ScrollView {
+                    VStack(spacing: 16) {
+                        Text("Add custom macros directly to your daily log.")
+                            .font(.system(size: 14)).foregroundColor(textSecondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.bottom, 8)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Name (Optional)").fieldLabel()
+                            TextField("Quick Add", text: $name)
+                                .manualField()
+                        }
+
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                            ManualField(label: "Calories (kcal)", placeholder: "0", value: $calories)
+                            ManualField(label: "Protein (g)",     placeholder: "0", value: $protein)
+                            ManualField(label: "Carbs (g)",       placeholder: "0", value: $carbs)
+                            ManualField(label: "Fat (g)",         placeholder: "0", value: $fat)
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Meal Category").fieldLabel()
+                            Picker("Meal Category", selection: $mealType) {
+                                ForEach(MealType.allCases) { type in
+                                    Text(type.displayName).tag(type)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .padding(6)
+                            .background(bgSurface2)
+                            .cornerRadius(10)
+                        }
+                        .padding(.top, 4)
+
+                        Button {
+                            let entry = FoodEntry(
+                                name: name.isEmpty ? "Quick Add" : name,
+                                calories: Int(calories) ?? 0,
+                                protein: Double(protein) ?? 0.0,
+                                carbs: Double(carbs) ?? 0.0,
+                                fat: Double(fat) ?? 0.0,
+                                source: .manual,
+                                mealType: mealType
+                            )
+                            onSave(entry)
+                        } label: {
+                            Text("Add to Log")
+                                .font(.system(size: 17, weight: .bold)).foregroundColor(bgBase)
+                                .frame(maxWidth: .infinity).frame(height: 52)
+                                .background(cyan).clipShape(Capsule())
+                        }
+                        .padding(.top, 16)
+                    }
+                    .padding(20)
+                }
+            }
+            .navigationTitle("Quick Add")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Cancel", action: onDismiss)
+                }
+            }
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+// MARK: - Recents and Custom Foods Sheet
+// ─────────────────────────────────────────────────────────────
+
+struct RecentsAndCustomFoodsSheet: View {
+    @Environment(FoodStore.self) private var foodStore
+    @Environment(CustomFoodStore.self) private var customFoodStore
+    let onDismiss: () -> Void
+
+    @State private var activeTab = 0 // 0 = Recents, 1 = Custom
+    @State private var showCreateCustom = false
+
+    private var recentEntries: [FoodEntry] {
+        var seen = Set<String>()
+        var unique: [FoodEntry] = []
+        let sorted = foodStore.logs.values.flatMap { $0 }.sorted { $0.timestamp > $1.timestamp }
+        for entry in sorted {
+            let key = "\(entry.name.lowercased())|\(entry.calories)"
+            if !seen.contains(key) {
+                seen.insert(key)
+                unique.append(entry)
+            }
+            if unique.count >= 30 { break }
+        }
+        return unique
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack { bgBase.ignoresSafeArea()
+                VStack(spacing: 0) {
+                    Picker("Segment", selection: $activeTab) {
+                        Text("Recent Meals").tag(0)
+                        Text("Custom Foods").tag(1)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 10)
+                    .padding(.bottom, 15)
+
+                    if activeTab == 0 {
+                        let recents = recentEntries
+                        if recents.isEmpty {
+                            VStack {
+                                Spacer()
+                                Text("No meals logged yet").foregroundColor(textMuted)
+                                Spacer()
+                            }
+                        } else {
+                            List {
+                                ForEach(recents) { entry in
+                                    RecentMealRow(entry: entry) {
+                                        var logged = entry
+                                        logged.id = UUID()
+                                        logged.timestamp = Date()
+                                        foodStore.add(logged)
+                                        onDismiss()
+                                    }
+                                    .listRowBackground(bgSurface)
+                                }
+                            }
+                            .listStyle(.plain)
+                            .scrollContentBackground(.hidden)
+                        }
+                    } else {
+                        let customs = customFoodStore.customFoods
+                        if customs.isEmpty {
+                            VStack {
+                                Spacer()
+                                Text("No custom foods created yet").foregroundColor(textMuted)
+                                Spacer()
+                            }
+                        } else {
+                            List {
+                                ForEach(customs) { entry in
+                                    CustomFoodRow(entry: entry, onLog: {
+                                        var logged = entry
+                                        logged.id = UUID()
+                                        logged.timestamp = Date()
+                                        foodStore.add(logged)
+                                        onDismiss()
+                                    }, onDelete: {
+                                        customFoodStore.delete(id: entry.id)
+                                    })
+                                    .listRowBackground(bgSurface)
+                                }
+                            }
+                            .listStyle(.plain)
+                            .scrollContentBackground(.hidden)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("My Food Library")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Close", action: onDismiss)
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    if activeTab == 1 {
+                        Button {
+                            showCreateCustom = true
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                    }
+                }
+            }
+            .sheet(isPresented: $showCreateCustom) {
+                CreateCustomFoodSheet(onSave: { entry in
+                    customFoodStore.add(entry)
+                    showCreateCustom = false
+                }, onDismiss: {
+                    showCreateCustom = false
+                })
+            }
+        }
+    }
+}
+
+private struct RecentMealRow: View {
+    let entry: FoodEntry
+    let onAdd: () -> Void
+
+    var body: some View {
+        Button(action: onAdd) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(entry.name)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(textPrimary)
+                    Text(String(format: "%d kcal · P: %.1fg · C: %.1fg · F: %.1fg", entry.calories, entry.protein, entry.carbs, entry.fat))
+                        .font(.system(size: 12))
+                        .foregroundColor(textSecondary)
+                }
+                Spacer()
+                Text("+")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundColor(cyan)
+            }
+            .padding(.vertical, 4)
+        }
+    }
+}
+
+private struct CustomFoodRow: View {
+    let entry: FoodEntry
+    let onLog: () -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        HStack {
+            Button(action: onLog) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(entry.name)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(textPrimary)
+                    Text(String(format: "%d kcal · P: %.1fg · C: %.1fg · F: %.1fg", entry.calories, entry.protein, entry.carbs, entry.fat))
+                        .font(.system(size: 12))
+                        .foregroundColor(textSecondary)
+                }
+            }
+            Spacer()
+            Button(action: onDelete) {
+                Image(systemName: "trash")
+                    .foregroundColor(textMuted)
+                    .padding(8)
+            }
+            Spacer().frame(width: 8)
+            Button(action: onLog) {
+                Text("+")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundColor(cyan)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+// MARK: - Create Custom Food Sheet
+// ─────────────────────────────────────────────────────────────
+
+struct CreateCustomFoodSheet: View {
+    let onSave: (FoodEntry) -> Void
+    let onDismiss: () -> Void
+
+    @State private var name      = ""
+    @State private var calories  = ""
+    @State private var protein   = ""
+    @State private var carbs     = ""
+    @State private var fat       = ""
+
+    private var canSave: Bool {
+        !name.isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack { bgBase.ignoresSafeArea()
+                ScrollView {
+                    VStack(spacing: 16) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Food Name").fieldLabel()
+                            TextField("e.g. Grandma's Apple Pie", text: $name)
+                                .manualField()
+                        }
+
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                            ManualField(label: "Calories (kcal)", placeholder: "0", value: $calories)
+                            ManualField(label: "Protein (g)",     placeholder: "0", value: $protein)
+                            ManualField(label: "Carbs (g)",       placeholder: "0", value: $carbs)
+                            ManualField(label: "Fat (g)",         placeholder: "0", value: $fat)
+                        }
+
+                        Button {
+                            let entry = FoodEntry(
+                                name: name,
+                                calories: Int(calories) ?? 0,
+                                protein: Double(protein) ?? 0.0,
+                                carbs: Double(carbs) ?? 0.0,
+                                fat: Double(fat) ?? 0.0,
+                                source: .manual
+                            )
+                            onSave(entry)
+                        } label: {
+                            Text("Save Food Template")
+                                .font(.system(size: 17, weight: .bold)).foregroundColor(bgBase)
+                                .frame(maxWidth: .infinity).frame(height: 52)
+                                .background(canSave ? cyan : bgSurface3).clipShape(Capsule())
+                        }
+                        .disabled(!canSave)
+                        .padding(.top, 16)
+                    }
+                    .padding(20)
+                }
+            }
+            .navigationTitle("Create Custom Food")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Cancel", action: onDismiss)
+                }
+            }
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+// MARK: - Exercise Sheet
+// Manual workout logger — MET-based calorie estimation
+// ─────────────────────────────────────────────────────────────
+
+private struct ActivityOption: Identifiable {
+    let id = UUID()
+    let name: String
+    let met: Double
+    func calories(minutes: Int, weightKg: Double, multiplier: Double) -> Int {
+        Int(met * multiplier * weightKg * (Double(minutes) / 60.0))
+    }
+}
+
+private let activities: [ActivityOption] = [
+    .init(name: "Running",     met: 9.8),
+    .init(name: "Walking",     met: 3.5),
+    .init(name: "Cycling",     met: 7.5),
+    .init(name: "Gym",         met: 5.0),
+    .init(name: "Swimming",    met: 7.0),
+    .init(name: "HIIT",        met: 10.0),
+    .init(name: "Yoga",        met: 2.5),
+    .init(name: "Other",       met: 4.0)
+]
+
+private let intensities: [(String, Double)] = [
+    ("Light", 0.75), ("Moderate", 1.0), ("Intense", 1.35)
+]
+
+struct ExerciseSheet: View {
+    @AppStorage("exerciseLogsJson") private var exerciseLogsJson: String = "[]"
+    @State private var selectedActivity: ActivityOption = activities[0]
+    @State private var durationMinutes: Double = 30
+    @State private var intensityIdx: Int = 1
+    @State private var weightKg: Double = 70
+
+    private var estimatedCals: Int {
+        selectedActivity.calories(
+            minutes: Int(durationMinutes),
+            weightKg: weightKg,
+            multiplier: intensities[intensityIdx].1
+        )
+    }
+
+    private var logs: [[String: Any]] {
+        (try? JSONSerialization.jsonObject(with: Data(exerciseLogsJson.utf8))) as? [[String: Any]] ?? []
+    }
+
+    var body: some View {
+        NavigationView {
+            ScrollView {
+                VStack(spacing: 20) {
+                    // Today's burn
+                    let todayBurned = todayBurnedCalories()
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Today's Burn").font(.system(size: 13)).foregroundColor(Color(hex: 0xA1A1AA))
+                            Text("\(todayBurned) kcal")
+                                .font(.system(size: 28, weight: .black))
+                                .foregroundColor(Color(hex: 0x00D4D4))
+                        }
+                        Spacer()
+                        Image(systemName: "dumbbell.fill")
+                            .font(.system(size: 28))
+                            .foregroundColor(Color(hex: 0x00D4D4))
+                            .padding(14)
+                            .background(Color(hex: 0x00D4D4).opacity(0.1))
+                            .clipShape(Circle())
+                    }
+                    .padding(20)
+                    .background(Color(hex: 0x0C0C0F))
+                    .cornerRadius(16)
+                    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color(hex: 0x27272A), lineWidth: 1))
+
+                    // Activity grid
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Activity").font(.system(size: 13, weight: .medium)).foregroundColor(Color(hex: 0xA1A1AA))
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 8) {
+                            ForEach(activities) { act in
+                                Button { selectedActivity = act } label: {
+                                    Text(act.name)
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(selectedActivity.id == act.id ? Color(hex: 0x09090B) : Color(hex: 0xA1A1AA))
+                                        .multilineTextAlignment(.center)
+                                        .padding(.vertical, 10)
+                                        .frame(maxWidth: .infinity)
+                                        .background(selectedActivity.id == act.id ? Color(hex: 0x00D4D4) : Color(hex: 0x27272A))
+                                        .cornerRadius(10)
+                                }
+                            }
+                        }
+                    }
+                    .padding(20)
+                    .background(Color(hex: 0x0C0C0F))
+                    .cornerRadius(16)
+                    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color(hex: 0x27272A), lineWidth: 1))
+
+                    // Duration
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Duration: \(Int(durationMinutes)) min")
+                            .font(.system(size: 13, weight: .medium)).foregroundColor(Color(hex: 0xA1A1AA))
+                        Slider(value: $durationMinutes, in: 5...120, step: 5)
+                            .accentColor(Color(hex: 0x00D4D4))
+                    }
+                    .padding(20)
+                    .background(Color(hex: 0x0C0C0F))
+                    .cornerRadius(16)
+                    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color(hex: 0x27272A), lineWidth: 1))
+
+                    // Intensity
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Intensity").font(.system(size: 13, weight: .medium)).foregroundColor(Color(hex: 0xA1A1AA))
+                        HStack(spacing: 8) {
+                            ForEach(0..<intensities.count, id: \.self) { i in
+                                Button { intensityIdx = i } label: {
+                                    Text(intensities[i].0)
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundColor(intensityIdx == i ? Color(hex: 0x09090B) : Color(hex: 0xA1A1AA))
+                                        .frame(maxWidth: .infinity).padding(.vertical, 10)
+                                        .background(intensityIdx == i ? Color(hex: 0x00D4D4) : Color(hex: 0x27272A))
+                                        .cornerRadius(10)
+                                }
+                            }
+                        }
+                    }
+                    .padding(20)
+                    .background(Color(hex: 0x0C0C0F))
+                    .cornerRadius(16)
+                    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color(hex: 0x27272A), lineWidth: 1))
+
+                    // Estimated calories
+                    HStack {
+                        Text("Estimated Burn").foregroundColor(Color(hex: 0xA1A1AA))
+                        Spacer()
+                        Text("~\(estimatedCals) kcal")
+                            .font(.system(size: 17, weight: .black))
+                            .foregroundColor(Color(hex: 0x00D4D4))
+                    }
+                    .padding(16)
+                    .background(Color(hex: 0x00D4D4).opacity(0.08))
+                    .cornerRadius(12)
+
+                    // Log button
+                    Button { logExercise() } label: {
+                        Text("Add to Today's Log")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundColor(Color(hex: 0x09090B))
+                            .frame(maxWidth: .infinity).frame(height: 52)
+                            .background(Color(hex: 0x00D4D4))
+                            .cornerRadius(14)
+                    }
+                }
+                .padding(16)
+            }
+            .background(Color(hex: 0x09090B).ignoresSafeArea())
+            .navigationTitle("Exercise Log")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private func todayBurnedCalories() -> Int {
+        let todayStart = Calendar.current.startOfDay(for: Date())
+        return logs.compactMap { dict -> Int? in
+            guard let ts = dict["timestamp"] as? Double,
+                  let cals = dict["caloriesBurned"] as? Int else { return nil }
+            let date = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: ts))
+            return date == todayStart ? cals : nil
+        }.reduce(0, +)
+    }
+
+    private func logExercise() {
+        var existing = logs
+        let entry: [String: Any] = [
+            "id": UUID().uuidString,
+            "timestamp": Date().timeIntervalSince1970,
+            "activityType": selectedActivity.name,
+            "durationMinutes": Int(durationMinutes),
+            "caloriesBurned": estimatedCals,
+            "intensity": intensities[intensityIdx].0
+        ]
+        existing.insert(entry, at: 0)
+        if let data = try? JSONSerialization.data(withJSONObject: existing),
+           let str = String(data: data, encoding: .utf8) {
+            exerciseLogsJson = str
+            UserDefaults.standard.set(existing, forKey: "exerciseLogs")
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+// MARK: - Gallery Photo Analysis Sheet
+// PhotosUI image picker → AI food analysis
+// ─────────────────────────────────────────────────────────────
+
+import PhotosUI
+
+struct GalleryPhotoAnalysisSheet: View {
+    @Environment(FoodStore.self) private var foodStore
+    @Environment(StoreManager.self) private var storeManager
+    let onResult: ([FoodAnalysisResult], UIImage) -> Void
+    let onDismiss: () -> Void
+
+    @State private var selectedItem: PhotosPickerItem? = nil
+    @State private var isAnalyzing = false
+    @State private var errorMsg: String? = nil
+
+    var body: some View {
+        NavigationView {
+            VStack(spacing: 24) {
+                Spacer()
+                if isAnalyzing {
+                    VStack(spacing: 16) {
+                        ProgressView().tint(Color(hex: 0x00D4D4)).scaleEffect(2)
+                        Text("Analyzing your food…")
+                            .foregroundColor(Color(hex: 0xA1A1AA))
+                            .font(.system(size: 16))
+                    }
+                } else {
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .font(.system(size: 64))
+                        .foregroundColor(Color(hex: 0x00D4D4))
+                    Text("Select a photo from your gallery\nto analyze with AI")
+                        .multilineTextAlignment(.center)
+                        .foregroundColor(Color(hex: 0xA1A1AA))
+
+                    PhotosPicker(selection: $selectedItem, matching: .images) {
+                        Text("Choose Photo")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundColor(Color(hex: 0x09090B))
+                            .frame(maxWidth: .infinity).frame(height: 52)
+                            .background(Color(hex: 0x00D4D4))
+                            .cornerRadius(14)
+                            .padding(.horizontal, 32)
+                    }
+                    if let err = errorMsg {
+                        Text(err).foregroundColor(.red).font(.system(size: 14))
+                    }
+                }
+                Spacer()
+            }
+            .background(Color(hex: 0x09090B).ignoresSafeArea())
+            .navigationTitle("Gallery Scan")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Cancel", action: onDismiss)
+                }
+            }
+            .onChange(of: selectedItem) { _, newItem in
+                guard let newItem else { return }
+                isAnalyzing = true
+                errorMsg = nil
+                Task {
+                    do {
+                        guard let data = try await newItem.loadTransferable(type: Data.self),
+                              let image = UIImage(data: data) else {
+                            errorMsg = "Could not load image"
+                            isAnalyzing = false
+                            return
+                        }
+                        let service = FoodAnalysisService()
+                        let results = try await service.analyzeImage(image, mealType: .currentMeal)
+                        isAnalyzing = false
+                        onResult(results, image)
+                    } catch {
+                        errorMsg = error.localizedDescription
+                        isAnalyzing = false
+                    }
+                }
+            }
+        }
+    }
+}
