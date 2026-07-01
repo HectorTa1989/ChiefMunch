@@ -605,16 +605,45 @@ class GeminiServiceInstance {
         let baseURL  = AIProviderSettings.currentBaseURL
 
         let text: String
-        switch provider {
-        case .gemini:
-            text = try await callGeminiChat(baseURL: baseURL, model: model, apiKey: apiKey, messages: messages, system: systemPrompt)
-        case .anthropic:
-            guard let key = apiKey else { throw AnalysisError.noAPIKey }
-            text = try await callAnthropicChat(baseURL: baseURL, model: model, apiKey: key, messages: messages, system: systemPrompt)
-        default:
-            text = try await callOpenAIChat(baseURL: baseURL, model: model, apiKey: apiKey, messages: messages, system: systemPrompt)
+        do {
+            switch provider {
+            case .gemini:
+                text = try await callGeminiChat(baseURL: baseURL, model: model, apiKey: apiKey, messages: messages, system: systemPrompt)
+            case .anthropic:
+                guard let key = apiKey else { throw AnalysisError.noAPIKey }
+                text = try await callAnthropicChat(baseURL: baseURL, model: model, apiKey: key, messages: messages, system: systemPrompt)
+            default:
+                text = try await callOpenAIChat(baseURL: baseURL, model: model, apiKey: apiKey, messages: messages, system: systemPrompt)
+            }
+        } catch {
+            print("Coach Chat: Primary provider failed (\(error)). Falling back to Cloudflare Proxy.")
+            do {
+                text = try await callCloudflareChat(messages: messages, systemPrompt: systemPrompt)
+            } catch {
+                print("Coach Chat: Cloudflare fallback also failed: \(error)")
+                throw error
+            }
         }
         return ChatMessage(role: .assistant, content: text)
+    }
+
+    private func callCloudflareChat(messages: [ChatMessage], systemPrompt: String) async throws -> String {
+        guard let url = URL(string: "https://chiefmunch-email-worker.hectorta1989.workers.dev/proxy-cloudflare-ai") else { throw AnalysisError.noContent }
+        var msgs: [[String: Any]] = [["role": "system", "content": systemPrompt]]
+        msgs += messages.map { ["role": $0.isFromUser ? "user" : "assistant", "content": $0.content] }
+        
+        let body: [String: Any] = ["messages": msgs]
+        let data = try await postJSON(url: url, body: body, headers: [:])
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        if let responseObj = json?["response"] {
+            if let responseStr = responseObj as? String {
+                return responseStr
+            }
+            if let responseDict = responseObj as? [String: Any], let responseText = responseDict["response"] as? String {
+                return responseText
+            }
+        }
+        throw AnalysisError.noContent
     }
 
     private func callOpenAIChat(baseURL: String, model: String, apiKey: String?, messages: [ChatMessage], system: String) async throws -> String {

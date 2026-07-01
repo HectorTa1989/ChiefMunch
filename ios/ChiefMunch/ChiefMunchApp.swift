@@ -18,6 +18,7 @@ struct ChiefMunchApp: App {
     @State private var chatStore          = ChatStore()
     @State private var storeManager       = StoreManager()   // RevenueCat
     @State private var waterStore         = WaterStore()
+    @State private var customFoodStore    = CustomFoodStore()
 
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @AppStorage("appearanceMode")         private var appearanceMode = "system"
@@ -58,6 +59,7 @@ struct ChiefMunchApp: App {
                         .environment(chatStore)
                         .environment(storeManager)
                         .environment(waterStore)
+                        .environment(customFoodStore)
                 } else {
                     OnboardingView(hasCompletedOnboarding: $hasCompletedOnboarding)
                         .environment(notificationManager)
@@ -69,6 +71,7 @@ struct ChiefMunchApp: App {
                         .environment(chatStore)
                         .environment(storeManager)
                         .environment(waterStore)
+                        .environment(customFoodStore)
                 }
             }
             .tint(AppThemeColor.color(for: appThemeColorRaw).color)

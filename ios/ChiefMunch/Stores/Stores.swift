@@ -240,3 +240,38 @@ class WaterStore {
     }
 }
 
+// ─────────────────────────────────────────────────────────────
+// MARK: - CustomFoodStore
+// ─────────────────────────────────────────────────────────────
+
+@Observable
+class CustomFoodStore {
+    private(set) var customFoods: [FoodEntry] = []
+    private let key = "chiefmunch_custom_foods"
+
+    init() { load() }
+
+    func add(_ food: FoodEntry) {
+        customFoods.append(food)
+        persist()
+    }
+
+    func delete(id: UUID) {
+        customFoods.removeAll { $0.id == id }
+        persist()
+    }
+
+    private func persist() {
+        if let data = try? JSONEncoder().encode(customFoods) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
+    private func load() {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let decoded = try? JSONDecoder().decode([FoodEntry].self, from: data)
+        else { return }
+        customFoods = decoded
+    }
+}
+
