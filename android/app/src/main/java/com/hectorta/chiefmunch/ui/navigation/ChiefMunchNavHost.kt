@@ -24,6 +24,7 @@ import com.hectorta.chiefmunch.ui.about.AboutScreen
 import com.hectorta.chiefmunch.ui.barcode.BarcodeScanScreen
 import com.hectorta.chiefmunch.ui.camera.CameraScreen
 import com.hectorta.chiefmunch.ui.coach.CoachScreen
+import com.hectorta.chiefmunch.ui.exercise.ExerciseScreen
 import com.hectorta.chiefmunch.ui.home.HomeScreen
 import com.hectorta.chiefmunch.ui.onboarding.OnboardingScreen
 import com.hectorta.chiefmunch.ui.progress.ProgressScreen
@@ -54,6 +55,7 @@ private object Routes {
     const val SETTINGS_PROFILE = "settings_profile"
     const val SETTINGS_EMAIL = "settings_email"
     const val SETTINGS_DATABASE_KEYS = "settings_database_keys"
+    const val EXERCISE = "exercise"
 
     val bottomTabs = setOf(HOME, PROGRESS, COACH, SETTINGS)
 }
@@ -161,6 +163,9 @@ fun ChiefMunchNavHost(
                 }
                 composable(Routes.SETTINGS_DATABASE_KEYS) {
                     DatabaseKeysScreen(container = container, onBack = { nav.popBackStack() })
+                }
+                composable(Routes.EXERCISE) {
+                    ExerciseScreen(container = container, onBack = { nav.popBackStack() })
                 }
             }
         }
