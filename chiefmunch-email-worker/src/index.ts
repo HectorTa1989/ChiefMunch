@@ -14,6 +14,73 @@ interface ForwardableEmailMessage {
   setReject(reason: string): void;
 }
 
+function getGeminiApiKeys(env: Env): string[] {
+  const keysStr = env.GEMINI_API_KEY || "";
+  if (!keysStr) return [];
+  return keysStr.split(",").map(k => k.trim()).filter(k => k.length > 0);
+}
+
+async function fetchGeminiWithFallback(
+  targetPath: string,
+  options: {
+    method: string;
+    headers: Headers;
+    body: any;
+  },
+  env: Env,
+  originalUrlSearchParams?: URLSearchParams
+): Promise<Response> {
+  const keys = getGeminiApiKeys(env);
+  if (keys.length === 0) {
+    return new Response("Proxy error: No GEMINI_API_KEY set in Worker environment", { status: 500 });
+  }
+
+  let lastError: Error | null = null;
+  let lastResponse: Response | null = null;
+
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const targetUrl = new URL(`https://generativelanguage.googleapis.com/v1beta/${targetPath}`);
+    if (originalUrlSearchParams) {
+      for (const [name, val] of originalUrlSearchParams.entries()) {
+        if (name !== "key") {
+          targetUrl.searchParams.set(name, val);
+        }
+      }
+    }
+    targetUrl.searchParams.set("key", key);
+
+    const fetchOptions: RequestInit = {
+      method: options.method,
+      headers: options.headers
+    };
+    if (options.method !== "GET" && options.method !== "HEAD" && options.body !== null) {
+      fetchOptions.body = options.body;
+    }
+
+    try {
+      console.log(`Trying Gemini key ${i + 1}/${keys.length} for path: ${targetPath}`);
+      const res = await fetch(targetUrl.toString(), fetchOptions);
+      
+      // If we get 429 (rate limit) or 5xx, try the next key
+      if (res.status === 429 || res.status >= 500) {
+        console.warn(`Gemini key ${i + 1} failed with status ${res.status}. Trying next key...`);
+        lastResponse = res;
+        continue;
+      }
+      return res;
+    } catch (e: any) {
+      console.error(`Fetch failed for Gemini key ${i + 1}: ${e.message}`);
+      lastError = e;
+    }
+  }
+
+  if (lastResponse) {
+    return lastResponse;
+  }
+  return new Response(`Proxy request failed: ${lastError?.message || "All keys exhausted"}`, { status: 502 });
+}
+
 export default {
   // ── 1. Email Handler (Processes forwarded receipts) ─────────────────
   async email(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext): Promise<void> {
@@ -77,26 +144,22 @@ Raw Receipt Content:
 ${rawText}
       `;
 
-      // Call Gemini API
-      const apiKey = env.GEMINI_API_KEY;
-      if (!apiKey) {
-        console.error("Missing GEMINI_API_KEY secret in environment.");
-        return;
-      }
+      const promptBody = JSON.stringify({
+        contents: [{ parts: [{ text: promptText }] }],
+        systemInstruction: { parts: [{ text: systemInstruction }] },
+        generationConfig: {
+          responseMimeType: "application/json"
+        }
+      });
 
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+      const response = await fetchGeminiWithFallback(
+        "models/gemini-2.5-flash:generateContent",
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: promptText }] }],
-            systemInstruction: { parts: [{ text: systemInstruction }] },
-            generationConfig: {
-              responseMimeType: "application/json"
-            }
-          })
-        }
+          headers: new Headers({ "Content-Type": "application/json" }),
+          body: promptBody
+        },
+        env
       );
 
       if (!response.ok) {
@@ -165,15 +228,6 @@ ${rawText}
     // Proxy Gemini API calls securely using server-side environment key
     if (url.pathname.startsWith("/proxy/")) {
       const targetPath = url.pathname.substring("/proxy/".length);
-      const apiKey = env.GEMINI_API_KEY;
-      if (!apiKey) {
-        return new Response("Proxy error: GEMINI_API_KEY secret is not set in Worker environment", { 
-          status: 500, 
-          headers: corsHeaders 
-        });
-      }
-      
-      const targetUrl = `https://generativelanguage.googleapis.com/v1beta/${targetPath}?key=${apiKey}`;
       const method = request.method;
       const headers = new Headers(request.headers);
       headers.delete("Host");
@@ -184,11 +238,16 @@ ${rawText}
       }
       
       try {
-        const geminiResponse = await fetch(targetUrl, {
-          method,
-          headers,
-          body
-        });
+        const geminiResponse = await fetchGeminiWithFallback(
+          targetPath,
+          {
+            method,
+            headers,
+            body
+          },
+          env,
+          url.searchParams
+        );
         
         const responseHeaders = new Headers(geminiResponse.headers);
         for (const [key, val] of Object.entries(corsHeaders)) {
