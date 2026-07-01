@@ -187,3 +187,43 @@ data class WidgetSnapshot(
     val themeColorKey: String = "cyan",
     val lastUpdated: Long = System.currentTimeMillis()
 )
+
+// ─────────────────────────────────────────────────────────────
+// ExerciseEntry — manual exercise log
+// ─────────────────────────────────────────────────────────────
+
+enum class ActivityType(val displayName: String, val metValue: Double) {
+    RUNNING("Running", 9.8),
+    WALKING("Walking", 3.5),
+    CYCLING("Cycling", 7.5),
+    GYM("Gym / Weights", 5.0),
+    SWIMMING("Swimming", 7.0),
+    HIIT("HIIT", 10.0),
+    YOGA("Yoga", 2.5),
+    OTHER("Other", 4.0);
+
+    fun caloriesBurned(durationMinutes: Int, weightKg: Double, intensityMultiplier: Double = 1.0): Int {
+        // Mifflin-St Jeor MET formula: kcal = MET × weight(kg) × duration(hr)
+        return ((metValue * intensityMultiplier) * weightKg * (durationMinutes / 60.0)).toInt()
+    }
+}
+
+enum class ExerciseIntensity(val label: String, val multiplier: Double) {
+    LIGHT("Light", 0.75),
+    MODERATE("Moderate", 1.0),
+    INTENSE("Intense", 1.35)
+}
+
+@Serializable
+data class ExerciseEntry(
+    @Serializable(with = UuidSerializer::class)
+    val id: UUID = UUID.randomUUID(),
+    @Serializable(with = InstantSerializer::class)
+    val timestamp: Instant = Instant.now(),
+    val activityType: String = ActivityType.OTHER.name,
+    val durationMinutes: Int,
+    val caloriesBurned: Int,
+    val intensity: String = ExerciseIntensity.MODERATE.name,
+    val notes: String? = null
+)
+

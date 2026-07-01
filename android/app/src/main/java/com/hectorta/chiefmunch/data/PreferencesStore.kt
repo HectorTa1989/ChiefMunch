@@ -201,6 +201,26 @@ class PreferencesStore(private val context: Context) {
     val fatsecretClientSecret: Flow<String>       = ds.data.map { it[Keys.FATSECRET_CLIENT_SECRET] ?: "" }
     suspend fun setFatsecretClientSecret(v: String) { ds.edit { it[Keys.FATSECRET_CLIENT_SECRET] = v } }
 
+    // ── Custom Foods ─────────────────────────────────────────────────────────
+    val customFoods: Flow<List<FoodEntry>> = ds.data.map { prefs ->
+        prefs[Keys.CUSTOM_FOODS]?.let {
+            runCatching { json.decodeFromString(ListSerializer(FoodEntry.serializer()), it) }.getOrNull()
+        } ?: emptyList()
+    }
+    suspend fun setCustomFoods(entries: List<FoodEntry>) {
+        ds.edit { it[Keys.CUSTOM_FOODS] = json.encodeToString(ListSerializer(FoodEntry.serializer()), entries) }
+    }
+
+    // ── Exercise Logs ─────────────────────────────────────────────────────────
+    val exerciseLogs: Flow<List<ExerciseEntry>> = ds.data.map { prefs ->
+        prefs[Keys.EXERCISE_LOGS]?.let {
+            runCatching { json.decodeFromString(ListSerializer(ExerciseEntry.serializer()), it) }.getOrNull()
+        } ?: emptyList()
+    }
+    suspend fun setExerciseLogs(entries: List<ExerciseEntry>) {
+        ds.edit { it[Keys.EXERCISE_LOGS] = json.encodeToString(ListSerializer(ExerciseEntry.serializer()), entries) }
+    }
+
     // ── Wipe ─────────────────────────────────────────────────────────────────
     suspend fun clearAll() { ds.edit { it.clear() } }
 
@@ -242,5 +262,7 @@ class PreferencesStore(private val context: Context) {
         val USDA_API_KEY                  = stringPreferencesKey("usdaApiKey")
         val FATSECRET_CLIENT_ID           = stringPreferencesKey("fatsecretClientId")
         val FATSECRET_CLIENT_SECRET       = stringPreferencesKey("fatsecretClientSecret")
+        val CUSTOM_FOODS                  = stringPreferencesKey("customFoods")
+        val EXERCISE_LOGS                 = stringPreferencesKey("exerciseLogs")
     }
 }
