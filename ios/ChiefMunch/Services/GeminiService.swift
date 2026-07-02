@@ -70,7 +70,9 @@ struct GeminiService {
         onProgress: @escaping (String) -> Void = { _ in }
     ) async throws -> [FoodAnalysis] {
         onProgress("Analyzing image...")
-        let imageData = image.jpegData(compressionQuality: 0.75)
+        // Resize to max 800px before encoding to aggressively cut upload payload
+        let resizedImage = image.resizedToMaxDimension(800)
+        let imageData = resizedImage.jpegData(compressionQuality: 0.65)
 
         // ── Phase 1: Identify foods AND prepare the base prompt concurrently ──
         // identifyImageFoods is a lightweight AI call; while it runs we also
@@ -123,7 +125,8 @@ struct GeminiService {
     // Feature 2: Re-analyse a food image with restaurant context for higher accuracy.
     static func analyzeImageWithContext(image: UIImage, restaurantName: String) async throws -> [FoodAnalysis] {
         let prompt = foodAnalysisPrompt + "\n\n" + restaurantContextPrompt(restaurantName)
-        let imageData = image.jpegData(compressionQuality: 0.8)
+        let resizedImage = image.resizedToMaxDimension(800)
+        let imageData = resizedImage.jpegData(compressionQuality: 0.7)
         let raw = try await callAI(prompt: prompt, imageDataList: imageData.map { [$0] } ?? [])
         return try parseAnalysis(raw)
     }
@@ -777,5 +780,24 @@ extension FoodAnalysis {
             servingSizeGrams:  servingSizeGrams.map { $0 * multiplier },
             confidence:        confidence
         )
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+// MARK: - UIImage resize helper (reduces API upload payload)
+// ─────────────────────────────────────────────────────────────
+
+extension UIImage {
+    /// Downscales the image so that its longest edge is at most `maxDim` pixels.
+    /// Returns self unchanged if already within the limit.
+    func resizedToMaxDimension(_ maxDim: CGFloat) -> UIImage {
+        let longestEdge = max(size.width, size.height)
+        guard longestEdge > maxDim else { return self }
+        let scale = maxDim / longestEdge
+        let newSize = CGSize(width: size.width * scale, height: size.height * scale)
+        let renderer = UIGraphicsImageRenderer(size: newSize)
+        return renderer.image { _ in
+            self.draw(in: CGRect(origin: .zero, size: newSize))
+        }
     }
 }
