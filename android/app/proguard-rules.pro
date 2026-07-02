@@ -37,8 +37,13 @@
 -keep class androidx.camera.view.** { *; }
 
 # ML Kit barcode
--keep class com.google.mlkit.vision.barcode.** { *; }
--keep class com.google.android.gms.internal.mlkit_vision_barcode.** { *; }
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.internal.mlkit_** { *; }
+-keep class com.google.firebase.components.** { *; }
+-keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.internal.mlkit_**
+-dontwarn com.google.firebase.components.**
 
 # Play App Update
 -keep class com.google.android.play.core.** { *; }
@@ -52,6 +57,8 @@
 
 # Security Crypto (EncryptedSharedPreferences)
 -keep class androidx.security.crypto.** { *; }
+-keep class com.google.crypto.tink.** { *; }
+-dontwarn com.google.crypto.tink.**
 
 # Coroutines
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
@@ -63,3 +70,30 @@
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }
+
+# Keep the Application class and AppContainer dependency injection
+-keep class com.hectorta.chiefmunch.ChiefMunchApp { *; }
+-keep class com.hectorta.chiefmunch.AppContainer { *; }
+
+# Keep all ViewModels and their constructors to prevent instantiation crashes
+-keep class * extends androidx.lifecycle.ViewModel {
+    <init>(...);
+}
+
+# Keep all repositories, services, and UI screens
+-keep class com.hectorta.chiefmunch.data.** { *; }
+-keep class com.hectorta.chiefmunch.services.** { *; }
+-keep class com.hectorta.chiefmunch.ui.** { *; }
+
+# Jetpack WorkManager (prevents WorkDatabase_Impl instantiation crash)
+-keep class androidx.work.** { *; }
+-dontwarn androidx.work.**
+
+# Jetpack Room and dynamic implementation classes
+-keep class androidx.room.** { *; }
+-dontwarn androidx.room.**
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep class * extends androidx.room.migration.Migration { *; }
+-keep class * extends androidx.room.SharedSQLiteStatement { *; }
+
+
