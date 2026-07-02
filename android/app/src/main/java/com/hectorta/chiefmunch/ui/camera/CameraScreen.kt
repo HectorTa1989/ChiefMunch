@@ -10,9 +10,18 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -74,6 +83,27 @@ fun CameraScreen(
 
     var isAnalyzing by remember { mutableStateOf(false) }
     var analysisProgressText by remember { mutableStateOf("Analyzing...") }
+
+    // Dynamic scanning phase texts for the Hollywood scan animation
+    val scanPhases = remember {
+        listOf(
+            "🔍 Detecting ingredients...",
+            "📐 Estimating portion sizes...",
+            "🧬 Querying nutrition database...",
+            "⚡ Calculating macros...",
+            "✨ Finalizing results..."
+        )
+    }
+    var currentPhaseIndex by remember { mutableIntStateOf(0) }
+    LaunchedEffect(isAnalyzing) {
+        if (isAnalyzing) {
+            currentPhaseIndex = 0
+            while (isAnalyzing) {
+                kotlinx.coroutines.delay(2200)
+                currentPhaseIndex = (currentPhaseIndex + 1) % scanPhases.size
+            }
+        }
+    }
     var analyzedEntries by remember { mutableStateOf<List<FoodEntry>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -144,7 +174,7 @@ fun CameraScreen(
                             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                             BitmapFactory.decodeFile(tempFile.absolutePath, options)
 
-                            val maxDim = 1024
+                            val maxDim = 800 // Aggressively downscale to reduce upload time
                             var inSampleSize = 1
                             while (options.outWidth / inSampleSize > maxDim || options.outHeight / inSampleSize > maxDim) {
                                 inSampleSize *= 2
@@ -163,7 +193,7 @@ fun CameraScreen(
                             } else null
 
                             val stream = ByteArrayOutputStream()
-                            bitmap.compress(Bitmap.CompressFormat.JPEG, 85, stream)
+                            bitmap.compress(Bitmap.CompressFormat.JPEG, 75, stream) // 75% quality keeps visual fidelity for AI
                             val bytes = stream.toByteArray()
                             bitmap.recycle()
                             tempFile.delete()
@@ -227,7 +257,7 @@ fun CameraScreen(
                                 val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                                 BitmapFactory.decodeFile(file.absolutePath, options)
 
-                                val maxDim = 1024
+                                val maxDim = 800 // Aggressively downscale to reduce upload time
                                 var inSampleSize = 1
                                 while (options.outWidth / inSampleSize > maxDim || options.outHeight / inSampleSize > maxDim) {
                                     inSampleSize *= 2
@@ -247,7 +277,7 @@ fun CameraScreen(
                                 } else null
 
                                 val stream = ByteArrayOutputStream()
-                                bitmap.compress(Bitmap.CompressFormat.JPEG, 85, stream)
+                                bitmap.compress(Bitmap.CompressFormat.JPEG, 75, stream) // 75% quality keeps visual fidelity for AI
                                 val bytes = stream.toByteArray()
                                 bitmap.recycle()
                                 file.delete()
@@ -376,18 +406,84 @@ fun CameraScreen(
                 }
 
                 Spacer(modifier = Modifier.weight(1f))
-                if (isAnalyzing) {
-                    CircularProgressIndicator(color = CyanAccent, modifier = Modifier.align(Alignment.CenterHorizontally))
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(analysisProgressText, color = CyanAccent, modifier = Modifier.align(Alignment.CenterHorizontally))
-                    Spacer(modifier = Modifier.height(80.dp))
+
+                // ── Animated AI Scanner UI (below capture button) ─────────────────
+                if (isAnalyzing || isBarcodeLoading) {
+                    val infiniteTransition = rememberInfiniteTransition(label = "scan")
+                    val scanProgress by infiniteTransition.animateFloat(
+                        initialValue = 0f,
+                        targetValue = 1f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(1800, easing = LinearEasing),
+                            repeatMode = RepeatMode.Restart
+                        ),
+                        label = "scanBar"
+                    )
+                    val pulseAlpha by infiniteTransition.animateFloat(
+                        initialValue = 0.4f,
+                        targetValue = 1f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(800, easing = FastOutSlowInEasing),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "pulse"
+                    )
+
+                    // Spacer to push UI below the camera shutter button (which is ~80dp)
+                    Spacer(modifier = Modifier.height(100.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = BgSurface.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            // Scanning progress bar
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(1.5.dp))
+                                    .background(CyanAccent.copy(alpha = 0.15f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(scanProgress)
+                                        .fillMaxHeight()
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                listOf(CyanAccent.copy(alpha = 0f), CyanAccent, CyanAccent.copy(alpha = 0f))
+                                            )
+                                        )
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                            // Animated phase text
+                            AnimatedContent(
+                                targetState = if (isBarcodeLoading) "🔍 Looking up barcode..." else scanPhases[currentPhaseIndex],
+                                transitionSpec = {
+                                    fadeIn(animationSpec = tween(400)) togetherWith fadeOut(animationSpec = tween(400))
+                                },
+                                label = "phaseText"
+                            ) { phase ->
+                                Text(
+                                    text = phase,
+                                    color = CyanAccent.copy(alpha = pulseAlpha),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
                 }
-                if (isBarcodeLoading) {
-                    CircularProgressIndicator(color = CyanAccent, modifier = Modifier.align(Alignment.CenterHorizontally))
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("Looking up barcode...", color = CyanAccent, modifier = Modifier.align(Alignment.CenterHorizontally))
-                    Spacer(modifier = Modifier.height(80.dp))
-                }
+
                 error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.align(Alignment.CenterHorizontally))
                     Spacer(modifier = Modifier.height(80.dp))
