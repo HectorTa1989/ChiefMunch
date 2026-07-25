@@ -36,6 +36,7 @@ import com.hectorta.chiefmunch.ui.settings.EmailLoggingScreen
 import com.hectorta.chiefmunch.ui.settings.OptionalNutrientGoalsScreen
 import com.hectorta.chiefmunch.ui.settings.SettingsScreen
 import com.hectorta.chiefmunch.ui.voice.VoiceEntryScreen
+import com.hectorta.chiefmunch.ui.recipe.RecipeParserScreen
 
 private object Routes {
     const val ONBOARDING = "onboarding"
@@ -56,6 +57,7 @@ private object Routes {
     const val SETTINGS_EMAIL = "settings_email"
     const val SETTINGS_DATABASE_KEYS = "settings_database_keys"
     const val EXERCISE = "exercise"
+    const val RECIPE_PARSER = "recipe_parser"
 
     val bottomTabs = setOf(HOME, PROGRESS, COACH, SETTINGS)
 }
@@ -166,6 +168,9 @@ fun ChiefMunchNavHost(
                 }
                 composable(Routes.EXERCISE) {
                     ExerciseScreen(container = container, onBack = { nav.popBackStack() })
+                }
+                composable(Routes.RECIPE_PARSER) {
+                    RecipeParserScreen(container = container, onBack = { nav.popBackStack() })
                 }
             }
         }

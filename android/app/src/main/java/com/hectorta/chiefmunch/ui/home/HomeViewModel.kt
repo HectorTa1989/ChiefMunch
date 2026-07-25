@@ -123,6 +123,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
     private val _selectedDate = MutableStateFlow(LocalDate.now())
+    private val _healthConnectActiveCals = MutableStateFlow(0)
 
     init {
         viewModelScope.launch {
@@ -140,7 +141,8 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             container.prefs.weeklyRollingEnabled,
             container.prefs.waterLogs,
             container.weightRepository.latest,
-            container.prefs.exerciseLogs
+            container.prefs.exerciseLogs,
+            _healthConnectActiveCals
         ) { array ->
             val profile = array[0] as UserProfile?
             @Suppress("UNCHECKED_CAST")
@@ -154,6 +156,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             val latestWeight = array[6] as com.hectorta.chiefmunch.models.WeightEntry?
             @Suppress("UNCHECKED_CAST")
             val exerciseLogs = array[7] as List<ExerciseEntry>
+            val hcActiveCals = array[8] as Int
 
             val zone = ZoneId.systemDefault()
             val today = LocalDate.now()
@@ -163,8 +166,8 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
 
             // Exercise calories burned today
             val todayExerciseCals = exerciseLogs
-                .filter { it.timestamp.atZone(zone).toLocalDate() == today }
-                .sumOf { it.caloriesBurned }
+                .filter { it.timestamp.atZone(zone).toLocalDate() == day }
+                .sumOf { it.caloriesBurned } + (if (day == today) hcActiveCals else 0)
 
             // Log streak: count consecutive days before today with at least one food entry
             val streak = run {
@@ -245,6 +248,9 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         val sleepHours = container.health.readSleepDurationHours()
         val steps      = container.health.readStepsToday()
         val activeCals = container.health.readActiveCaloriesToday()
+        if (activeCals != null) {
+            _healthConnectActiveCals.value = activeCals.toInt()
+        }
 
         val insight: HealthInsight? = when {
             sleepHours != null && sleepHours < 6.5 -> HealthInsight(
@@ -302,6 +308,14 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             val currentVal = currentLogs[dateStr] ?: 0
             currentLogs[dateStr] = (currentVal + ml).coerceAtLeast(0)
             container.prefs.setWaterLogs(currentLogs)
+            
+            // Sync to Health Connect
+            val selectedInstant = if (_selectedDate.value == java.time.LocalDate.now()) {
+                java.time.Instant.now()
+            } else {
+                _selectedDate.value.atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant()
+            }
+            container.health.writeHydration(ml, selectedInstant)
         }
     }
 

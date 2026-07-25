@@ -88,27 +88,31 @@ fun HomeScreen(container: AppContainer, nav: NavController) {
                         ),
                         textAlign = TextAlign.Center
                     )
-                    if (uiState.logStreak >= 1) {
-                        Spacer(Modifier.width(10.dp))
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = Color(0xFFFF6B35).copy(alpha = 0.15f),
-                            modifier = Modifier.clip(RoundedCornerShape(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    val hasStreak = uiState.logStreak >= 1
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (hasStreak) Color(0xFFFF6B35).copy(alpha = 0.15f) else BgOverlay,
+                        modifier = Modifier.clip(RoundedCornerShape(20.dp))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("🔥", style = MaterialTheme.typography.labelLarge)
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    "${uiState.logStreak}d",
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color(0xFFFF6B35)
-                                    )
+                            Text(if (hasStreak) "🔥" else "🔥", style = MaterialTheme.typography.labelLarge, modifier = Modifier.drawBehind {
+                                if (!hasStreak) {
+                                    // Make it look grayed out
+                                    drawRect(Color.Gray, alpha = 0.4f, blendMode = BlendMode.Saturation)
+                                }
+                            })
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                "${uiState.logStreak}d",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (hasStreak) Color(0xFFFF6B35) else TextMuted
                                 )
-                            }
+                            )
                         }
                     }
                 }
@@ -460,7 +464,8 @@ fun HomeScreen(container: AppContainer, nav: NavController) {
                 onVoice     = { showLogSheet = false; nav.navigate("voice_entry") },
                 onManual    = { showLogSheet = false; nav.navigate("food_search") },
                 onRecent    = { showLogSheet = false; nav.navigate("recent_meals") },
-                onQuickAdd  = { showLogSheet = false; showQuickAddDialog = true }
+                onQuickAdd  = { showLogSheet = false; showQuickAddDialog = true },
+                onRecipe    = { showLogSheet = false; nav.navigate("recipe_parser") }
             )
         }
 
@@ -892,8 +897,9 @@ private fun FoodEntryRow(entry: FoodEntry, onClick: () -> Unit) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(entry.name, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+            val fiberStr = entry.fiber?.let { " · Fb: ${it.toInt()}g" } ?: ""
             Text(
-                "P: ${entry.protein}g · C: ${entry.carbs}g · F: ${entry.fat}g",
+                "P: ${entry.protein.toInt()}g · C: ${entry.carbs.toInt()}g · F: ${entry.fat.toInt()}g$fiberStr",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
@@ -922,7 +928,8 @@ fun LogFoodSheet(
     onVoice: () -> Unit,
     onManual: () -> Unit,
     onRecent: () -> Unit,
-    onQuickAdd: () -> Unit
+    onQuickAdd: () -> Unit,
+    onRecipe: () -> Unit
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -930,7 +937,11 @@ fun LogFoodSheet(
         scrimColor = BgBase.copy(alpha = 0.7f),
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
-        Column(Modifier.padding(bottom = 32.dp)) {
+        Column(
+            Modifier
+                .padding(bottom = 32.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
             Text(
                 "ChiefMunch Log Food",
                 style = MaterialTheme.typography.titleLarge.copy(
@@ -951,6 +962,8 @@ fun LogFoodSheet(
             LogOption(Icons.Default.QrCodeScanner,  "Barcode Scan",        onBarcode)
             HorizontalDivider(color = BgOverlay)
             LogOption(Icons.Default.Mic,            "Voice Entry",         onVoice)
+            HorizontalDivider(color = BgOverlay)
+            LogOption(Icons.Default.MenuBook,       "Recipe Parser",       onRecipe)
             HorizontalDivider(color = BgOverlay)
             LogOption(Icons.Default.Search,         "Manual Search",       onManual)
             HorizontalDivider(color = BgOverlay)
