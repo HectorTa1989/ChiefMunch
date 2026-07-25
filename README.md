@@ -120,6 +120,9 @@ sequenceDiagram
 | AI food photo analysis | 4 lifetime | 30 / day |
 | Voice logging | — | 20 / day |
 | Barcode scan (Open Food Facts) | ✅ unlimited | ✅ unlimited |
+| Smart Barcode Fallback | ✅ | ✅ |
+| AI Waterfall Routing & Fallbacks | ✅ | ✅ |
+| Animated Scanner UI | ✅ | ✅ |
 | AI Coach chat | — | 20 messages / day |
 | Manual entry | ✅ | ✅ |
 | Health Connect / HealthKit | ✅ | ✅ |
