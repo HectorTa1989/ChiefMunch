@@ -82,8 +82,16 @@ fun BarcodeScanScreen(
                             if (entry != null) {
                                 scannedEntry = entry
                             } else {
-                                error = "Product not found"
-                                hasScanned = false
+                                scannedEntry = FoodEntry(
+                                    name = "Scanned Barcode: $barcode",
+                                    calories = 0,
+                                    protein = 0.0,
+                                    carbs = 0.0,
+                                    fat = 0.0,
+                                    servingSizeGrams = 100.0,
+                                    source = com.hectorta.chiefmunch.models.FoodSource.BARCODE,
+                                    mealType = com.hectorta.chiefmunch.models.MealType.currentMeal
+                                )
                             }
                         } catch (e: Exception) {
                             error = e.message ?: "Lookup failed"

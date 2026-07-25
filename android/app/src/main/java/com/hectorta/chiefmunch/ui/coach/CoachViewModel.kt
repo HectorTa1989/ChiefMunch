@@ -37,7 +37,14 @@ class CoachViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             try {
                 container.chatRepository.save(updated)
-                val reply = container.chatService.chat(updated)
+                val zone = java.time.ZoneId.systemDefault()
+                val today = java.time.LocalDate.now()
+                val foodEntries = container.foodRepository.entries.first()
+                    .filter { it.timestamp.atZone(zone).toLocalDate() == today }
+                val weightLogs = container.weightRepository.entries.first()
+                val profile = container.profileRepository.profile.first()
+
+                val reply = container.chatService.chat(updated, foodEntries, weightLogs, profile)
                 val withReply = updated + reply
                 _messages.value = withReply
                 container.chatRepository.save(withReply)

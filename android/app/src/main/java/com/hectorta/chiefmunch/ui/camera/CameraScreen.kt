@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.hectorta.chiefmunch.AppContainer
@@ -114,6 +115,7 @@ fun CameraScreen(
 
     // Feature 1: AR Portion Sizing reference mode
     var isReferenceMode by remember { mutableStateOf(false) }
+    var isNutritionLabelMode by remember { mutableStateOf(false) }
     var calibratedDimensions by remember { mutableStateOf<com.hectorta.chiefmunch.services.FoodDimensions?>(null) }
 
     // Barcode Unified Scanner States
@@ -203,14 +205,19 @@ fun CameraScreen(
 
                     capturedImageBytes = compressedBytes
                     calibratedDimensions = dimensions
-                    val analysisList = container.foodAnalysis.analyzeImage(
-                        imageBytes = compressedBytes,
-                        widthCm = dimensions?.widthCm,
-                        heightCm = dimensions?.heightCm,
-                        onProgress = { progressText ->
-                            analysisProgressText = progressText
-                        }
-                    )
+                    val analysisList = if (isNutritionLabelMode) {
+                        val labelAnalysis = container.foodAnalysis.analyzeNutritionLabel(compressedBytes)
+                        listOf(labelAnalysis)
+                    } else {
+                        container.foodAnalysis.analyzeImage(
+                            imageBytes = compressedBytes,
+                            widthCm = dimensions?.widthCm,
+                            heightCm = dimensions?.heightCm,
+                            onProgress = { progressText ->
+                                analysisProgressText = progressText
+                            }
+                        )
+                    }
                     analyzedEntries = analysisList.map { analysis ->
                         FoodEntry(
                             name = analysis.name,
@@ -224,12 +231,42 @@ fun CameraScreen(
                             sodium = analysis.sodium,
                             servingSizeGrams = analysis.servingSizeGrams,
                             confidence = analysis.confidence,
-                            source = com.hectorta.chiefmunch.models.FoodSource.SNAP_FOOD,
+                            source = if (isNutritionLabelMode) com.hectorta.chiefmunch.models.FoodSource.NUTRITION_LABEL else com.hectorta.chiefmunch.models.FoodSource.SNAP_FOOD,
                             mealType = com.hectorta.chiefmunch.models.MealType.currentMeal
                         )
                     }
                 } catch (e: java.net.UnknownHostException) {
-                    error = "No internet connection"
+                    val cachedFile = File(context.cacheDir, "offline_sync/photo_${System.currentTimeMillis()}.jpg")
+                    try {
+                        cachedFile.parentFile?.mkdirs()
+                        capturedImageBytes?.let { cachedFile.writeBytes(it) }
+                        val item = com.hectorta.chiefmunch.models.SyncQueueItem(
+                            type = "photo",
+                            filePath = cachedFile.absolutePath,
+                            mealType = com.hectorta.chiefmunch.models.MealType.currentMeal
+                        )
+                        val currentQueue = container.prefs.syncQueue.first()
+                        container.prefs.setSyncQueue(currentQueue + item)
+                        error = "Offline mode: Saved request to pending sync queue"
+                    } catch (ex: Exception) {
+                        error = "No internet connection"
+                    }
+                } catch (e: java.io.IOException) {
+                    val cachedFile = File(context.cacheDir, "offline_sync/photo_${System.currentTimeMillis()}.jpg")
+                    try {
+                        cachedFile.parentFile?.mkdirs()
+                        capturedImageBytes?.let { cachedFile.writeBytes(it) }
+                        val item = com.hectorta.chiefmunch.models.SyncQueueItem(
+                            type = "photo",
+                            filePath = cachedFile.absolutePath,
+                            mealType = com.hectorta.chiefmunch.models.MealType.currentMeal
+                        )
+                        val currentQueue = container.prefs.syncQueue.first()
+                        container.prefs.setSyncQueue(currentQueue + item)
+                        error = "Offline mode: Saved request to pending sync queue"
+                    } catch (ex: Exception) {
+                        error = "Network error — please try again"
+                    }
                 } catch (e: android.os.NetworkOnMainThreadException) {
                     error = "Network error — please try again"
                 } catch (e: IllegalStateException) {
@@ -246,6 +283,8 @@ fun CameraScreen(
         if (hasPermission && analyzedEntries.isEmpty()) {
             CameraPreviewWithCapture(
                 lifecycleOwner = lifecycleOwner,
+                isNutritionLabelMode = isNutritionLabelMode,
+                onModeChange = { isNutritionLabelMode = it },
                 onCapture = { file ->
                     scope.launch {
                         isAnalyzing = true
@@ -286,14 +325,19 @@ fun CameraScreen(
 
                             capturedImageBytes = compressedBytes
                             calibratedDimensions = dimensions
-                            val analysisList = container.foodAnalysis.analyzeImage(
-                                imageBytes = compressedBytes,
-                                widthCm = dimensions?.widthCm,
-                                heightCm = dimensions?.heightCm,
-                                onProgress = { progressText ->
-                                    analysisProgressText = progressText
-                                }
-                            )
+                            val analysisList = if (isNutritionLabelMode) {
+                                val labelAnalysis = container.foodAnalysis.analyzeNutritionLabel(compressedBytes)
+                                listOf(labelAnalysis)
+                            } else {
+                                container.foodAnalysis.analyzeImage(
+                                    imageBytes = compressedBytes,
+                                    widthCm = dimensions?.widthCm,
+                                    heightCm = dimensions?.heightCm,
+                                    onProgress = { progressText ->
+                                        analysisProgressText = progressText
+                                    }
+                                )
+                            }
                             analyzedEntries = analysisList.map { analysis ->
                                 FoodEntry(
                                     name = analysis.name,
@@ -307,12 +351,42 @@ fun CameraScreen(
                                     sodium = analysis.sodium,
                                     servingSizeGrams = analysis.servingSizeGrams,
                                     confidence = analysis.confidence,
-                                    source = com.hectorta.chiefmunch.models.FoodSource.SNAP_FOOD,
+                                    source = if (isNutritionLabelMode) com.hectorta.chiefmunch.models.FoodSource.NUTRITION_LABEL else com.hectorta.chiefmunch.models.FoodSource.SNAP_FOOD,
                                     mealType = com.hectorta.chiefmunch.models.MealType.currentMeal
                                 )
                             }
                         } catch (e: java.net.UnknownHostException) {
-                            error = "No internet connection"
+                            val cachedFile = File(context.cacheDir, "offline_sync/photo_${System.currentTimeMillis()}.jpg")
+                            try {
+                                cachedFile.parentFile?.mkdirs()
+                                capturedImageBytes?.let { cachedFile.writeBytes(it) }
+                                val item = com.hectorta.chiefmunch.models.SyncQueueItem(
+                                    type = "photo",
+                                    filePath = cachedFile.absolutePath,
+                                    mealType = com.hectorta.chiefmunch.models.MealType.currentMeal
+                                )
+                                val currentQueue = container.prefs.syncQueue.first()
+                                container.prefs.setSyncQueue(currentQueue + item)
+                                error = "Offline mode: Saved request to pending sync queue"
+                            } catch (ex: Exception) {
+                                error = "No internet connection"
+                            }
+                        } catch (e: java.io.IOException) {
+                            val cachedFile = File(context.cacheDir, "offline_sync/photo_${System.currentTimeMillis()}.jpg")
+                            try {
+                                cachedFile.parentFile?.mkdirs()
+                                capturedImageBytes?.let { cachedFile.writeBytes(it) }
+                                val item = com.hectorta.chiefmunch.models.SyncQueueItem(
+                                    type = "photo",
+                                    filePath = cachedFile.absolutePath,
+                                    mealType = com.hectorta.chiefmunch.models.MealType.currentMeal
+                                )
+                                val currentQueue = container.prefs.syncQueue.first()
+                                container.prefs.setSyncQueue(currentQueue + item)
+                                error = "Offline mode: Saved request to pending sync queue"
+                            } catch (ex: Exception) {
+                                error = "Network error — please try again"
+                            }
                         } catch (e: android.os.NetworkOnMainThreadException) {
                             error = "Network error — please try again"
                         } catch (e: IllegalStateException) {
@@ -333,7 +407,16 @@ fun CameraScreen(
                             if (entry != null) {
                                 scannedBarcodeEntry = entry
                             } else {
-                                hasScannedBarcode = false
+                                scannedBarcodeEntry = FoodEntry(
+                                    name = "Scanned Barcode: $barcode",
+                                    calories = 0,
+                                    protein = 0.0,
+                                    carbs = 0.0,
+                                    fat = 0.0,
+                                    servingSizeGrams = 100.0,
+                                    source = com.hectorta.chiefmunch.models.FoodSource.BARCODE,
+                                    mealType = com.hectorta.chiefmunch.models.MealType.currentMeal
+                                )
                             }
                         } catch (e: Exception) {
                             hasScannedBarcode = false
@@ -361,27 +444,29 @@ fun CameraScreen(
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
                         }
                         Text(
-                            "AI Photo Scanner",
+                            if (isNutritionLabelMode) "AI Label Scanner" else "AI Photo Scanner",
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(start = 8.dp)
                         )
                     }
-                    // Feature 1: AR Reference scale mode toggle button
-                    Button(
-                        onClick = { isReferenceMode = !isReferenceMode },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isReferenceMode) CyanAccent else BgSurface2,
-                            contentColor = if (isReferenceMode) BgBase else TextSecondary
-                        ),
-                        shape = RoundedCornerShape(18.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.height(36.dp)
-                    ) {
-                        Text(
-                            text = if (isReferenceMode) "📏 Calibrating" else "📏 Reference Mode",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
-                        )
+                    if (!isNutritionLabelMode) {
+                        // Feature 1: AR Reference scale mode toggle button
+                        Button(
+                            onClick = { isReferenceMode = !isReferenceMode },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isReferenceMode) CyanAccent else BgSurface2,
+                                contentColor = if (isReferenceMode) BgBase else TextSecondary
+                            ),
+                            shape = RoundedCornerShape(18.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.height(36.dp)
+                        ) {
+                            Text(
+                                text = if (isReferenceMode) "📏 Calibrating" else "📏 Reference Mode",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
                     }
                 }
 
@@ -591,6 +676,8 @@ fun CameraScreen(
 @Composable
 private fun CameraPreviewWithCapture(
     lifecycleOwner: androidx.lifecycle.LifecycleOwner,
+    isNutritionLabelMode: Boolean,
+    onModeChange: (Boolean) -> Unit,
     onCapture: (File) -> Unit,
     onBarcode: (String) -> Unit,
     onGalleryClick: () -> Unit
@@ -646,56 +733,87 @@ private fun CameraPreviewWithCapture(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Bottom UI containing Capture button and Gallery button
-        Box(
+        // Bottom UI containing Capture button, Gallery button and Mode Switcher
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 64.dp)
-                .fillMaxWidth()
+                .padding(bottom = 48.dp)
+                .fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Gallery button on the left
-            IconButton(
-                onClick = onGalleryClick,
+            // Mode Switcher Row
+            Row(
                 modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 48.dp)
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(BgSurface.copy(alpha = 0.8f))
+                    .background(BgSurface.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Default.Photo,
-                    contentDescription = "Gallery",
-                    tint = TextPrimary
+                Text(
+                    text = "AI SNAP",
+                    color = if (!isNutritionLabelMode) CyanAccent else TextSecondary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    modifier = Modifier.clickable { onModeChange(false) }
+                )
+                Text(
+                    text = "NUTRITION LABEL",
+                    color = if (isNutritionLabelMode) CyanAccent else TextSecondary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    modifier = Modifier.clickable { onModeChange(true) }
                 )
             }
 
-            // Capture button in center
+            Spacer(modifier = Modifier.height(20.dp))
+
             Box(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(72.dp)
-                    .clip(CircleShape)
-                    .background(CyanAccent)
-                    .clickable {
-                        val file = File(context.cacheDir, "photo_${System.currentTimeMillis()}.jpg")
-                        val output = androidx.camera.core.ImageCapture.OutputFileOptions.Builder(file).build()
-                        imageCapture.takePicture(
-                            output,
-                            executor,
-                            object : ImageCapture.OnImageSavedCallback {
-                                override fun onImageSaved(result: ImageCapture.OutputFileResults) {
-                                    onCapture(file)
-                                }
-                                override fun onError(exception: ImageCaptureException) {
-                                    // handled in caller
-                                }
-                            }
-                        )
-                    },
-                contentAlignment = Alignment.Center
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Default.CameraAlt, contentDescription = "Capture", tint = BgBase, modifier = Modifier.size(32.dp))
+                // Gallery button on the left
+                IconButton(
+                    onClick = onGalleryClick,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 48.dp)
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(BgSurface.copy(alpha = 0.8f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Photo,
+                        contentDescription = "Gallery",
+                        tint = TextPrimary
+                    )
+                }
+
+                // Capture button in center
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(CyanAccent)
+                        .clickable {
+                            val file = File(context.cacheDir, "photo_${System.currentTimeMillis()}.jpg")
+                            val output = androidx.camera.core.ImageCapture.OutputFileOptions.Builder(file).build()
+                            imageCapture.takePicture(
+                                output,
+                                executor,
+                                object : ImageCapture.OnImageSavedCallback {
+                                    override fun onImageSaved(result: ImageCapture.OutputFileResults) {
+                                        onCapture(file)
+                                    }
+                                    override fun onError(exception: ImageCaptureException) {
+                                        // handled in caller
+                                    }
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = "Capture", tint = BgBase, modifier = Modifier.size(32.dp))
+                }
             }
         }
     }

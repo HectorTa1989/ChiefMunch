@@ -34,6 +34,23 @@ open class MainActivity : ComponentActivity() {
 
         val container = (application as ChiefMunchApp).container
 
+        // Sync offline queue on startup and network available
+        lifecycleScope.launch {
+            container.foodAnalysis.syncOfflineQueue(container.foodRepository)
+        }
+        val connectivityManager = getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val networkRequest = android.net.NetworkRequest.Builder()
+            .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        connectivityManager.registerNetworkCallback(networkRequest, object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                super.onAvailable(network)
+                lifecycleScope.launch {
+                    container.foodAnalysis.syncOfflineQueue(container.foodRepository)
+                }
+            }
+        })
+
         // Dev seeders (same adb interface as upstream for muscle-memory):
         // adb shell am start … --ez seed_test_data true
         // adb shell am start … --ez seed_body_metrics true

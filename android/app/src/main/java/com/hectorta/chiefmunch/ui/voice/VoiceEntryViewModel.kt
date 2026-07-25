@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 // ── Voice entry modes
@@ -94,6 +95,24 @@ class VoiceEntryViewModel(private val container: AppContainer) : ViewModel() {
                     )
                 }
                 _uiState.update { it.copy(isAnalyzing = false, results = entries) }
+            } catch (e: java.net.UnknownHostException) {
+                val item = com.hectorta.chiefmunch.models.SyncQueueItem(
+                    type = "text",
+                    text = text,
+                    mealType = com.hectorta.chiefmunch.models.MealType.currentMeal
+                )
+                val currentQueue = container.prefs.syncQueue.first()
+                container.prefs.setSyncQueue(currentQueue + item)
+                _uiState.update { it.copy(isAnalyzing = false, error = "Offline mode: Saved request to pending sync queue") }
+            } catch (e: java.io.IOException) {
+                val item = com.hectorta.chiefmunch.models.SyncQueueItem(
+                    type = "text",
+                    text = text,
+                    mealType = com.hectorta.chiefmunch.models.MealType.currentMeal
+                )
+                val currentQueue = container.prefs.syncQueue.first()
+                container.prefs.setSyncQueue(currentQueue + item)
+                _uiState.update { it.copy(isAnalyzing = false, error = "Offline mode: Saved request to pending sync queue") }
             } catch (e: Exception) {
                 _uiState.update { it.copy(isAnalyzing = false, error = e.message ?: "Analysis failed") }
             }
