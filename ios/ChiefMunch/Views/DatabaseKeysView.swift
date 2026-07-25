@@ -13,14 +13,8 @@ struct DatabaseKeysView: View {
     @State private var showUsdaKey = false
     @State private var showFsSecret = false
 
-    private let cyan          = Color(hex: 0x00D4D4)
-    private let bgBase        = Color(hex: 0x09090B)
-    private let bgSurface     = Color(hex: 0x0C0C0F)
-    private let bgSurface2    = Color(hex: 0x141418)
-    private let bgOverlay     = Color(hex: 0x27272A)
-    private let textPrimary   = Color(hex: 0xFAFAFA)
-    private let textSecondary = Color(hex: 0xA1A1AA)
-    private let textMuted     = Color(hex: 0x52525B)
+    private var cyan: Color { cyanAccent }
+    // Use global dynamic colors defined in Theme.swift
 
     var body: some View {
         ZStack {

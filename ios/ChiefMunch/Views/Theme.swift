@@ -130,3 +130,58 @@ extension Color {
         )
     }
 }
+
+// MARK: - Global Dynamic Colors
+// Replaces static private lets inside individual views.
+
+var cyanAccent: Color {
+    let raw = UserDefaults.standard.string(forKey: AppThemeColor.storageKey) ?? AppThemeColor.defaultColor.rawValue
+    let theme = AppThemeColor(rawValue: raw) ?? .chiefOrange
+    return theme.gradientColors.first ?? .orange
+}
+
+var cyanGlow: Color {
+    let raw = UserDefaults.standard.string(forKey: AppThemeColor.storageKey) ?? AppThemeColor.defaultColor.rawValue
+    let theme = AppThemeColor(rawValue: raw) ?? .chiefOrange
+    return theme.gradientColors.last ?? .orange
+}
+
+var bgBase: Color {
+    let isDark = (UserDefaults.standard.string(forKey: "appearanceMode") ?? "dark") == "dark"
+    return isDark ? Color(hex: 0x09090B) : Color(hex: 0xF4F4F5)
+}
+
+var bgSurface: Color {
+    let isDark = (UserDefaults.standard.string(forKey: "appearanceMode") ?? "dark") == "dark"
+    return isDark ? Color(hex: 0x0C0C0F) : Color(hex: 0xFFFFFFFF)
+}
+
+var bgSurface2: Color {
+    let isDark = (UserDefaults.standard.string(forKey: "appearanceMode") ?? "dark") == "dark"
+    return isDark ? Color(hex: 0x141418) : Color(hex: 0xE4E4E7)
+}
+
+var bgSurface3: Color {
+    let isDark = (UserDefaults.standard.string(forKey: "appearanceMode") ?? "dark") == "dark"
+    return isDark ? Color(hex: 0x1A1A1F) : Color(hex: 0xD4D4D8)
+}
+
+var bgOverlay: Color {
+    let isDark = (UserDefaults.standard.string(forKey: "appearanceMode") ?? "dark") == "dark"
+    return isDark ? Color(hex: 0x27272A) : Color(hex: 0xD4D4D8)
+}
+
+var textPrimary: Color {
+    let isDark = (UserDefaults.standard.string(forKey: "appearanceMode") ?? "dark") == "dark"
+    return isDark ? Color(hex: 0xFAFAFA) : Color(hex: 0x09090B)
+}
+
+var textSecondary: Color {
+    let isDark = (UserDefaults.standard.string(forKey: "appearanceMode") ?? "dark") == "dark"
+    return isDark ? Color(hex: 0xA1A1AA) : Color(hex: 0x71717A)
+}
+
+var textMuted: Color {
+    let isDark = (UserDefaults.standard.string(forKey: "appearanceMode") ?? "dark") == "dark"
+    return isDark ? Color(hex: 0x52525B) : Color(hex: 0xA1A1AA)
+}

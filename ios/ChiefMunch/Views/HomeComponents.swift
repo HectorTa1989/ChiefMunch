@@ -4,19 +4,7 @@
 
 import SwiftUI
 
-// ─────────────────────────────────────────────────────────────
-// Design tokens (inline — driven by AppColors / AppThemeColor)
-// ─────────────────────────────────────────────────────────────
-private let cyanAccent   = Color(hex: 0x00D4D4)
-private let cyanGlow     = Color(hex: 0x00FFFF)
-private let bgBase       = Color(hex: 0x09090B)
-private let bgSurface    = Color(hex: 0x0C0C0F)
-private let bgSurface2   = Color(hex: 0x141418)
-private let bgSurface3   = Color(hex: 0x1A1A1F)
-private let bgOverlay    = Color(hex: 0x27272A)
-private let textPrimary  = Color(hex: 0xFAFAFA)
-private let textSecondary = Color(hex: 0xA1A1AA)
-private let textMuted    = Color(hex: 0x52525B)
+// Use global dynamic colors defined in Theme.swift
 
 // ─────────────────────────────────────────────────────────────
 // MARK: - Week Strip
@@ -356,6 +344,7 @@ struct FoodLogRow: Identifiable {
     let protein: Int
     let carbs: Int
     let fat: Int
+    let fiber: Double?
 }
 
 private struct FoodEntryRowView: View {
@@ -369,7 +358,8 @@ private struct FoodEntryRowView: View {
                     Text(entry.name)
                         .font(.system(size: 15, weight: .medium))
                         .foregroundColor(textPrimary)
-                    Text("P: \(entry.protein)g · C: \(entry.carbs)g · F: \(entry.fat)g")
+                    let fiberStr = entry.fiber.map { $0 > 0 ? " · Fb: \(Int($0))g" : "" } ?? ""
+                    Text("P: \(entry.protein)g · C: \(entry.carbs)g · F: \(entry.fat)g\(fiberStr)")
                         .font(.system(size: 12))
                         .foregroundColor(textSecondary)
                 }
@@ -399,6 +389,7 @@ struct LogFoodSheet: View {
     let onManual: () -> Void
     let onRecent: () -> Void
     let onQuickAdd: () -> Void
+    var onRecipe: (() -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -422,6 +413,8 @@ struct LogFoodSheet: View {
                 LogOptionRow(icon: "barcode.viewfinder", label: "Barcode Scan",        action: onBarcode)
                 Divider().background(bgOverlay)
                 LogOptionRow(icon: "mic.fill",          label: "Voice Entry",          action: onVoice)
+                Divider().background(bgOverlay)
+                LogOptionRow(icon: "doc.text.fill",     label: "Recipe Parser",        action: onRecipe ?? {})
                 Divider().background(bgOverlay)
                 LogOptionRow(icon: "magnifyingglass",   label: "Manual Search",        action: onManual)
                 Divider().background(bgOverlay)

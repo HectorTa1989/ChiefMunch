@@ -4,16 +4,7 @@
 
 import SwiftUI
 
-private let cyanAccent    = Color(hex: 0x00D4D4)
-private let cyanGlow      = Color(hex: 0x00FFFF)
-private let bgBase        = Color(hex: 0x09090B)
-private let bgSurface     = Color(hex: 0x0C0C0F)
-private let bgSurface2    = Color(hex: 0x141418)
-private let bgSurface3    = Color(hex: 0x1A1A1F)
-private let bgOverlay     = Color(hex: 0x27272A)
-private let textPrimary   = Color(hex: 0xFAFAFA)
-private let textSecondary = Color(hex: 0xA1A1AA)
-private let textMuted     = Color(hex: 0x52525B)
+// Use global dynamic colors defined in Theme.swift
 
 // ─────────────────────────────────────────────────────────────
 // MARK: - AI Meal Summary Results  (log_food_options_2 design)
@@ -444,7 +435,7 @@ struct ReviewAndLogFoodView: View {
                 carbs:             base.carbs   * q,
                 fat:               base.fat     * q,
                 emoji:             base.emoji,
-                source:            resultGroup.capturedImage != nil ? .snapFood : .textInput,
+                source:            resultGroup.source,
                 mealType:          selectedMeal,
                 sugar:             base.sugar.map { $0 * q },
                 fiber:             base.fiber.map { $0 * q },

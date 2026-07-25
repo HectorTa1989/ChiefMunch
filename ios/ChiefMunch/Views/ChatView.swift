@@ -5,14 +5,7 @@
 
 import SwiftUI
 
-private let cyanAccent    = Color(hex: 0x00D4D4)
-private let bgBase        = Color(hex: 0x09090B)
-private let bgSurface     = Color(hex: 0x0C0C0F)
-private let bgSurface2    = Color(hex: 0x141418)
-private let bgOverlay     = Color(hex: 0x27272A)
-private let textPrimary   = Color(hex: 0xFAFAFA)
-private let textSecondary = Color(hex: 0xA1A1AA)
-private let textMuted     = Color(hex: 0x52525B)
+// Use global dynamic colors defined in Theme.swift
 
 struct ChatView: View {
     @Environment(FoodStore.self)  private var foodStore
@@ -20,6 +13,7 @@ struct ChatView: View {
     @Environment(StoreManager.self) private var storeManager
     @Environment(ChatStore.self) private var store
     @Environment(HealthKitManager.self) private var healthKit
+    @Environment(WeightStore.self) private var weightStore
 
     @State private var inputText = ""
     @State private var isTyping  = false
@@ -120,7 +114,7 @@ struct ChatView: View {
         inputText = ""
         isTyping = true
         Task {
-            await store.send(text, foodStore: foodStore, profileStore: profileStore, storeManager: storeManager, healthKit: healthKit)
+            await store.send(text, foodStore: foodStore, profileStore: profileStore, storeManager: storeManager, healthKit: healthKit, weightStore: weightStore)
             isTyping = false
         }
     }

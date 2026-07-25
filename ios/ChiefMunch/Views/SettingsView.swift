@@ -3,14 +3,8 @@
 
 import SwiftUI
 
-private let cyan          = Color(hex: 0x00D4D4)
-private let bgBase        = Color(hex: 0x09090B)
-private let bgSurface     = Color(hex: 0x0C0C0F)
-private let bgSurface2    = Color(hex: 0x141418)
-private let bgOverlay     = Color(hex: 0x27272A)
-private let textPrimary   = Color(hex: 0xFAFAFA)
-private let textSecondary = Color(hex: 0xA1A1AA)
-private let textMuted     = Color(hex: 0x52525B)
+private var cyan: Color { cyanAccent }
+// Use global dynamic colors defined in Theme.swift
 private let colorError    = Color(hex: 0xEF4444)
 
 struct SettingsView: View {
@@ -26,6 +20,7 @@ struct SettingsView: View {
     @AppStorage("useMetric")              private var useMetric = true
     @AppStorage("appearanceMode")         private var appearanceMode = "system"
     @AppStorage("weeklyRollingEnabled")   private var weeklyRollingEnabled = false
+    @AppStorage("notificationsEnabled")   private var notificationsEnabled = false
 
     @State private var showProviderPicker  = false
     @State private var showAPIKeyEntry     = false
@@ -202,9 +197,30 @@ struct SettingsView: View {
 
                     // ── Notifications
                     SettingSection("Notifications") {
-                        SettingRow(icon: "bell.fill", label: "Daily Reminders",
-                                   value: notifManager.isAuthorized ? "On" : "Off",
-                                   action: { Task { await notifManager.requestAuthorization() } })
+                        ToggleRow(
+                            icon: "bell.fill",
+                            label: "Daily Reminders",
+                            isOn: Binding(
+                                get: { notificationsEnabled },
+                                set: { newValue in
+                                    if newValue {
+                                        Task {
+                                            await notifManager.requestAuthorization()
+                                            if notifManager.isAuthorized {
+                                                notificationsEnabled = true
+                                                notifManager.rearmNotifications(enabled: true)
+                                            } else {
+                                                notificationsEnabled = false
+                                                notifManager.rearmNotifications(enabled: false)
+                                            }
+                                        }
+                                    } else {
+                                        notificationsEnabled = false
+                                        notifManager.rearmNotifications(enabled: false)
+                                    }
+                                }
+                            )
+                        )
                     }
 
                     // ── Data

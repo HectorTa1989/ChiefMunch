@@ -28,8 +28,10 @@ struct HomeView: View {
     @State private var showQuickAdd = false
     @State private var showExercise = false
     @State private var showGalleryAnalysis = false
+    @State private var showRecipeParser = false
     @State private var analyzingResultGroup: FoodAnalysisResultGroup? = nil
     @State private var showWeightSlider = false
+    @State private var healthKitActiveCalories = 0
     @State private var healthInsight: HealthInsight? = nil
     @State private var healthInsightDismissed = false
     
@@ -100,13 +102,16 @@ struct HomeView: View {
 
     private var exerciseCalsBurned: Int {
         let logs = (UserDefaults.standard.array(forKey: "exerciseLogs") as? [[String: Any]]) ?? []
-        let today = Calendar.current.startOfDay(for: Date())
-        return logs.compactMap { dict -> Int? in
+        let selectedDay = Calendar.current.startOfDay(for: selectedDate)
+        let manualCals = logs.compactMap { dict -> Int? in
             guard let ts = dict["timestamp"] as? Double,
                   let cals = dict["caloriesBurned"] as? Int else { return nil }
             let date = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: ts))
-            return date == today ? cals : nil
+            return date == selectedDay ? cals : nil
         }.reduce(0, +)
+        
+        let hkCals = Calendar.current.isDateInToday(selectedDate) ? healthKitActiveCalories : 0
+        return manualCals + hkCals
     }
 
     private var logStreak: Int {
@@ -157,21 +162,28 @@ struct HomeView: View {
                         Text("ChiefMunch")
                             .font(.system(size: 28, weight: .black))
                             .foregroundColor(Color(hex: 0xFAFAFA))
-                        if logStreak >= 1 {
-                            HStack(spacing: 4) {
-                                Text("🔥")
-                                Text("\(logStreak)d")
-                                    .font(.system(size: 13, weight: .black))
-                                    .foregroundColor(Color(hex: 0xFF6B35))
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Color(hex: 0xFF6B35).opacity(0.15))
-                            .cornerRadius(20)
+                        let hasStreak = logStreak >= 1
+                        HStack(spacing: 4) {
+                            Text("🔥")
+                                .opacity(hasStreak ? 1.0 : 0.4)
+                            Text("\(logStreak)d")
+                                .font(.system(size: 13, weight: .black))
+                                .foregroundColor(hasStreak ? Color(hex: 0xFF6B35) : Color(hex: 0x52525B))
                         }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(hasStreak ? Color(hex: 0xFF6B35).opacity(0.15) : Color(hex: 0x27272A))
+                        .cornerRadius(20)
                         Spacer()
                     }
                     .padding(.top, 56)
+                    .onAppear {
+                        Task {
+                            if let active = await healthKit.readActiveCaloriesToday() {
+                                self.healthKitActiveCalories = Int(active)
+                            }
+                        }
+                    }
 
                     // Week strip
                     WeekEnergyStrip(
@@ -256,7 +268,7 @@ struct HomeView: View {
                             FoodLogRow(id: e.id.uuidString, name: e.name,
                                        serving: e.selectedServingUnit ?? "1 serving",
                                        calories: e.calories, protein: Int(e.protein),
-                                       carbs: Int(e.carbs), fat: Int(e.fat))
+                                       carbs: Int(e.carbs), fat: Int(e.fat), fiber: e.fiber)
                         }
                         MealSectionView(
                             title: meal.displayName,
@@ -296,7 +308,8 @@ struct HomeView: View {
                 onVoice:     { showLogSheet = false; checkQuotaAndOpen { showVoice = true } },
                 onManual:    { showLogSheet = false; showManual = true },
                 onRecent:    { showLogSheet = false; showRecent = true },
-                onQuickAdd:  { showLogSheet = false; showQuickAdd = true }
+                onQuickAdd:  { showLogSheet = false; showQuickAdd = true },
+                onRecipe:    { showLogSheet = false; showRecipeParser = true }
             )
             .presentationDetents([.medium, .large])
         }
@@ -320,16 +333,21 @@ struct HomeView: View {
             .environment(foodStore)
             .environment(storeManager)
         }
+        .sheet(isPresented: $showRecipeParser) {
+            RecipeParserView()
+                .environment(foodStore)
+        }
         .sheet(isPresented: $showCamera) {
             CameraCaptureSheet(
                 mealType: MealType.currentMeal,
-                onResult: { results, image, width, height in
+                onResult: { results, image, width, height, source in
                     showCamera = false
                     analyzingResultGroup = FoodAnalysisResultGroup(
                         items: results,
                         capturedImage: image,
                         widthCm: width,
-                        heightCm: height
+                        heightCm: height,
+                        source: source
                     )
                 },
                 onDismiss: { showCamera = false }
@@ -404,20 +422,28 @@ struct HomeView: View {
             VoiceInputSheet(onResult: { text, isRecipe, portions in
                 showVoice = false
                 Task {
-                    let results: [FoodAnalysis]?
-                    if isRecipe {
-                        results = try? await GeminiService.analyzeRecipe(ingredients: text, portions: portions)
-                    } else {
-                        results = try? await GeminiService.analyzeFood(text: text)
-                    }
-                    if let results, !results.isEmpty {
-                        await MainActor.run {
-                            analyzingResultGroup = FoodAnalysisResultGroup(
-                                items: results,
-                                capturedImage: nil,
-                                widthCm: nil,
-                                heightCm: nil
-                            )
+                    do {
+                        let results: [FoodAnalysis]?
+                        if isRecipe {
+                            results = try await GeminiService.analyzeRecipe(ingredients: text, portions: portions)
+                        } else {
+                            results = try await GeminiService.analyzeFood(text: text)
+                        }
+                        if let results, !results.isEmpty {
+                            await MainActor.run {
+                                analyzingResultGroup = FoodAnalysisResultGroup(
+                                    items: results,
+                                    capturedImage: nil,
+                                    widthCm: nil,
+                                    heightCm: nil
+                                )
+                            }
+                        }
+                    } catch {
+                        let nsError = error as NSError
+                        let isOffline = nsError.domain == NSURLErrorDomain && (nsError.code == NSURLErrorNotConnectedToInternet || nsError.code == NSURLErrorCannotFindHost || nsError.code == NSURLErrorTimedOut)
+                        if isOffline {
+                            SyncQueueStore.shared.enqueue(type: "text", text: text, mealType: MealType.currentMeal)
                         }
                     }
                 }
@@ -480,6 +506,9 @@ struct HomeView: View {
                 emailSyncToken = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
             }
             _ = await foodStore.syncEmailIngestedEntries(token: emailSyncToken)
+            if let active = await healthKit.readActiveCaloriesToday() {
+                self.healthKitActiveCalories = Int(active)
+            }
         }
     }
 
@@ -542,19 +571,21 @@ struct FoodAnalysisResultGroup: Identifiable {
     var capturedImage: UIImage?
     var widthCm: Double?
     var heightCm: Double?
+    var source: FoodSource = .snapFood
 }
 
 struct CameraCaptureSheet: View {
     @Environment(FoodStore.self)    private var foodStore
     @Environment(StoreManager.self) private var storeManager
     let mealType: MealType
-    let onResult: ([FoodAnalysis], UIImage, Double?, Double?) -> Void
+    let onResult: ([FoodAnalysis], UIImage, Double?, Double?, FoodSource) -> Void
     let onDismiss: () -> Void
 
     @State private var isAnalyzing = false
     @State private var analysisProgressText = "Analyzing..."
     @State private var errorMessage: String? = nil
     @State private var isReferenceMode = false
+    @State private var isNutritionLabelMode = false
 
     // Barcode Unified Scanner States
     @State private var scannedBarcodeEntry: FoodEntry? = nil
@@ -576,6 +607,7 @@ struct CameraCaptureSheet: View {
             } else {
                 UnifiedCameraPreviewRepresentable(
                     isReferenceMode: $isReferenceMode,
+                    isNutritionLabelMode: $isNutritionLabelMode,
                     onCapture: { img in
                         analyze(img)
                     },
@@ -667,24 +699,51 @@ struct CameraCaptureSheet: View {
                     }
                 }
                 
-                let result = try await GeminiService.analyzeFood(
-                    image: image,
-                    widthCm: widthCm,
-                    heightCm: heightCm,
-                    onProgress: { stage in
-                        Task { @MainActor in
-                            self.analysisProgressText = stage
+                let result: [FoodAnalysis]
+                if isNutritionLabelMode {
+                    let labelAnalysis = try await GeminiService.analyzeNutritionLabel(
+                        image: image,
+                        onProgress: { stage in
+                            Task { @MainActor in
+                                self.analysisProgressText = stage
+                            }
                         }
-                    }
-                )
+                    )
+                    result = [labelAnalysis]
+                } else {
+                    result = try await GeminiService.analyzeFood(
+                        image: image,
+                        widthCm: widthCm,
+                        heightCm: heightCm,
+                        onProgress: { stage in
+                            Task { @MainActor in
+                                self.analysisProgressText = stage
+                            }
+                        }
+                    )
+                }
                 
                 await MainActor.run {
                     storeManager.recordScan()
-                    onResult(result, image, widthCm, heightCm)
+                    onResult(result, image, widthCm, heightCm, isNutritionLabelMode ? .nutritionLabel : .snapFood)
                 }
             } catch {
+                let nsError = error as NSError
+                let isOffline = nsError.domain == NSURLErrorDomain && (nsError.code == NSURLErrorNotConnectedToInternet || nsError.code == NSURLErrorCannotFindHost || nsError.code == NSURLErrorTimedOut)
+                
                 await MainActor.run {
-                    errorMessage = error.localizedDescription
+                    if isOffline {
+                        let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent("offline_photo_\(Date().timeIntervalSince1970).jpg")
+                        if let data = image.jpegData(compressionQuality: 0.7) {
+                            try? data.write(to: fileURL)
+                            SyncQueueStore.shared.enqueue(type: "photo", filePath: fileURL.path, mealType: MealType.currentMeal)
+                            errorMessage = "Offline mode: Saved request to pending sync queue"
+                        } else {
+                            errorMessage = error.localizedDescription
+                        }
+                    } else {
+                        errorMessage = error.localizedDescription
+                    }
                     isAnalyzing = false
                 }
             }
@@ -731,12 +790,7 @@ struct BarcodeResultDialog: View {
     let onSave: () -> Void
     let onDismiss: () -> Void
 
-    private let cyanAccent = Color(hex: 0x00D4D4)
-    private let bgSurface  = Color(hex: 0x0C0C0F)
-    private let bgBase     = Color(hex: 0x09090B)
-    private let bgOverlay  = Color(hex: 0x27272A)
-    private let textPrimary = Color(hex: 0xFAFAFA)
-    private let textSecondary = Color(hex: 0xA1A1AA)
+    // Use global dynamic colors defined in Theme.swift
 
     var body: some View {
         VStack(spacing: 20) {
@@ -798,6 +852,7 @@ import AVFoundation
 
 struct UnifiedCameraPreviewRepresentable: UIViewControllerRepresentable {
     @Binding var isReferenceMode: Bool
+    @Binding var isNutritionLabelMode: Bool
     let onCapture: (UIImage) -> Void
     let onBarcodeScanned: (String) -> Void
     let onCancel: () -> Void
@@ -810,17 +865,29 @@ struct UnifiedCameraPreviewRepresentable: UIViewControllerRepresentable {
         controller.onBarcodeScanned = onBarcodeScanned
         controller.onCancel = onCancel
         controller.isReferenceMode = isReferenceMode
+        controller.isNutritionLabelMode = isNutritionLabelMode
+        controller.onModeChanged = { isLabelMode in
+            context.coordinator.updateMode(isLabelMode: isLabelMode)
+        }
         return controller
     }
 
     func updateUIViewController(_ uiViewController: UnifiedCameraController, context: Context) {
         uiViewController.isReferenceMode = isReferenceMode
+        uiViewController.isNutritionLabelMode = isNutritionLabelMode
         uiViewController.updateOverlay()
     }
 
     class Coordinator: NSObject {
         var parent: UnifiedCameraPreviewRepresentable
         init(_ parent: UnifiedCameraPreviewRepresentable) { self.parent = parent }
+        
+        func updateMode(isLabelMode: Bool) {
+            parent.isNutritionLabelMode = isLabelMode
+            if isLabelMode {
+                parent.isReferenceMode = false
+            }
+        }
     }
 }
 
@@ -828,8 +895,10 @@ class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsD
     var onCapture: ((UIImage) -> Void)?
     var onBarcodeScanned: ((String) -> Void)?
     var onCancel: (() -> Void)?
+    var onModeChanged: ((Bool) -> Void)?
     
     var isReferenceMode: Bool = false
+    var isNutritionLabelMode: Bool = false
     
     var captureSession: AVCaptureSession?
     var previewLayer: AVCaptureVideoPreviewLayer?
@@ -838,6 +907,7 @@ class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsD
     
     var instructionLabel: UILabel?
     var referenceButton: UIButton?
+    var modeSegmentedControl: UISegmentedControl?
     
     var hasScannedBarcode = false
     
@@ -962,7 +1032,23 @@ class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsD
         overlay.addSubview(label)
         self.instructionLabel = label
         
+        let items = ["AI Snap", "Nutrition Label"]
+        let sc = UISegmentedControl(items: items)
+        sc.translatesAutoresizingMaskIntoConstraints = false
+        sc.selectedSegmentIndex = isNutritionLabelMode ? 1 : 0
+        sc.selectedSegmentTintColor = UIColor(red: 0.0, green: 0.83, blue: 0.83, alpha: 1.0)
+        sc.setTitleTextAttributes([.foregroundColor: UIColor.black, .font: UIFont.systemFont(ofSize: 11, weight: .bold)], for: .selected)
+        sc.setTitleTextAttributes([.foregroundColor: UIColor.white, .font: UIFont.systemFont(ofSize: 11, weight: .bold)], for: .normal)
+        sc.addTarget(self, action: #selector(modeChanged(_:)), for: .valueChanged)
+        overlay.addSubview(sc)
+        self.modeSegmentedControl = sc
+        
         NSLayoutConstraint.activate([
+            sc.bottomAnchor.constraint(equalTo: shutterContainer.topAnchor, constant: -20),
+            sc.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+            sc.widthAnchor.constraint(equalToConstant: 220),
+            sc.heightAnchor.constraint(equalToConstant: 32),
+            
             refBtn.topAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.topAnchor, constant: 16),
             refBtn.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -16),
             refBtn.widthAnchor.constraint(equalToConstant: 140),
@@ -1029,18 +1115,29 @@ class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsD
         isReferenceMode.toggle()
         updateOverlay()
     }
+
+    @objc private func modeChanged(_ sender: UISegmentedControl) {
+        let isLabelMode = (sender.selectedSegmentIndex == 1)
+        onModeChanged?(isLabelMode)
+    }
     
     func updateOverlay() {
-        instructionLabel?.isHidden = !isReferenceMode
-        if isReferenceMode {
-            referenceButton?.backgroundColor = UIColor(red: 0.0, green: 0.83, blue: 0.83, alpha: 1.0)
-            referenceButton?.setTitleColor(.black, for: .normal)
-            referenceButton?.setTitle("📏 Calibrating", for: .normal)
+        referenceButton?.isHidden = isNutritionLabelMode
+        if isNutritionLabelMode {
+            instructionLabel?.isHidden = true
         } else {
-            referenceButton?.backgroundColor = UIColor(red: 0.08, green: 0.08, blue: 0.1, alpha: 1.0)
-            referenceButton?.setTitleColor(UIColor(red: 0.63, green: 0.63, blue: 0.67, alpha: 1.0), for: .normal)
-            referenceButton?.setTitle("📏 Reference Mode", for: .normal)
+            instructionLabel?.isHidden = !isReferenceMode
+            if isReferenceMode {
+                referenceButton?.backgroundColor = UIColor(red: 0.0, green: 0.83, blue: 0.83, alpha: 1.0)
+                referenceButton?.setTitleColor(.black, for: .normal)
+                referenceButton?.setTitle("📏 Calibrating", for: .normal)
+            } else {
+                referenceButton?.backgroundColor = UIColor(red: 0.08, green: 0.08, blue: 0.1, alpha: 1.0)
+                referenceButton?.setTitleColor(UIColor(red: 0.63, green: 0.63, blue: 0.67, alpha: 1.0), for: .normal)
+                referenceButton?.setTitle("📏 Reference Mode", for: .normal)
+            }
         }
+        modeSegmentedControl?.selectedSegmentIndex = isNutritionLabelMode ? 1 : 0
     }
     
     func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection) {
