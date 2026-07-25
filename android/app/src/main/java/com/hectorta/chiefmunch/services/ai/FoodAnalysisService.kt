@@ -81,6 +81,32 @@ class FoodAnalysisService(
             - Return null for fields you cannot estimate
         """.trimIndent()
 
+        private val NUTRITION_LABEL_SCAN_PROMPT = """
+            Analyze this nutrition label image. Extract the nutritional values per serving.
+            Return ONLY a JSON object with an "items" array containing a single object (no markdown, no explanation):
+            {
+              "items": [
+                {
+                  "name": "Product Name (or 'Nutrition Label Log' if unknown)",
+                  "calories": 250,
+                  "protein": 12.0,
+                  "carbs": 30.0,
+                  "fat": 8.0,
+                  "emoji": "🏷️",
+                  "sugar": 5.0,
+                  "fiber": 2.0,
+                  "sodium": 340.0,
+                  "serving_size_grams": 55.0,
+                  "confidence": 0.95
+                }
+              ]
+            }
+            Rules:
+            - calories is an integer; all other numbers are floats
+            - Extract nutrients per serving size as printed on the label.
+            - If a value is not visible or not found, return null.
+        """.trimIndent()
+
         private val TEXT_ANALYSIS_PROMPT_TEMPLATE = { text: String ->
             """
             The user described this food/meal: "$text"
@@ -220,11 +246,79 @@ class FoodAnalysisService(
         return parseAnalysis(raw)
     }
 
+    suspend fun syncOfflineQueue(foodRepository: com.hectorta.chiefmunch.data.FoodRepository) {
+        val items = prefs.syncQueue.first()
+        if (items.isEmpty()) return
+        
+        val remaining = mutableListOf<com.hectorta.chiefmunch.models.SyncQueueItem>()
+        for (item in items) {
+            try {
+                if (item.type == "photo" && item.filePath != null) {
+                    val file = java.io.File(item.filePath)
+                    if (file.exists()) {
+                        val bytes = file.readBytes()
+                        val analysisList = analyzeImage(bytes)
+                        for (analysis in analysisList) {
+                            val entry = com.hectorta.chiefmunch.models.FoodEntry(
+                                name = analysis.name,
+                                calories = analysis.calories,
+                                protein = analysis.protein,
+                                carbs = analysis.carbs,
+                                fat = analysis.fat,
+                                emoji = analysis.emoji,
+                                sugar = analysis.sugar,
+                                fiber = analysis.fiber,
+                                sodium = analysis.sodium,
+                                servingSizeGrams = analysis.servingSizeGrams,
+                                confidence = analysis.confidence,
+                                timestamp = java.time.Instant.ofEpochMilli(item.timestamp),
+                                source = com.hectorta.chiefmunch.models.FoodSource.SNAP_FOOD,
+                                mealType = item.mealType
+                            )
+                            foodRepository.addEntry(entry)
+                        }
+                        file.delete()
+                    }
+                } else if (item.type == "text" && item.text != null) {
+                    val analysisList = analyzeText(item.text)
+                    for (analysis in analysisList) {
+                        val entry = com.hectorta.chiefmunch.models.FoodEntry(
+                            name = analysis.name,
+                            calories = analysis.calories,
+                            protein = analysis.protein,
+                            carbs = analysis.carbs,
+                            fat = analysis.fat,
+                            emoji = analysis.emoji,
+                            sugar = analysis.sugar,
+                            fiber = analysis.fiber,
+                            sodium = analysis.sodium,
+                            servingSizeGrams = analysis.servingSizeGrams,
+                            timestamp = java.time.Instant.ofEpochMilli(item.timestamp),
+                            source = com.hectorta.chiefmunch.models.FoodSource.TEXT_INPUT,
+                            mealType = item.mealType
+                        )
+                        foodRepository.addEntry(entry)
+                    }
+                }
+            } catch (e: Exception) {
+                remaining.add(item)
+            }
+        }
+        prefs.setSyncQueue(remaining)
+    }
+
     /** Feature 2: Re-analyse a food image with restaurant context for higher accuracy. */
     suspend fun analyzeImageWithContext(imageBytes: ByteArray, restaurantName: String): List<FoodAnalysis> {
         val combinedPrompt = FOOD_ANALYSIS_PROMPT + "\n\n" + RESTAURANT_CONTEXT_PROMPT(restaurantName)
         val raw = callProvider(combinedPrompt, imageBytes)
         return parseAnalysis(raw)
+    }
+
+    /** Feature 3: Scan a nutrition label via OCR and parse nutrients. */
+    suspend fun analyzeNutritionLabel(imageBytes: ByteArray): FoodAnalysis {
+        val raw = callProvider(NUTRITION_LABEL_SCAN_PROMPT, imageBytes)
+        val items = parseAnalysis(raw)
+        return items.firstOrNull() ?: throw IllegalStateException("Could not parse nutrition label")
     }
 
     // ── Provider routing ───────────────────────────────────────────────

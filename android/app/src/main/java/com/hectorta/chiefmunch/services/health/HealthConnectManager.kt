@@ -13,9 +13,16 @@ import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import com.hectorta.chiefmunch.models.FoodEntry
 import com.hectorta.chiefmunch.models.WeightEntry
+import androidx.health.connect.client.records.HydrationRecord
+import androidx.health.connect.client.records.metadata.Metadata
+import androidx.health.connect.client.records.MealType as HealthConnectMealType
+import androidx.health.connect.client.units.Energy
+import androidx.health.connect.client.units.Mass
+import androidx.health.connect.client.units.Volume
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.time.ZoneOffset
 
 /**
  * Health Connect integration — wraps AndroidX Health Connect SDK.
@@ -33,7 +40,26 @@ class HealthConnectManager(private val context: Context) {
 
     suspend fun writeNutrition(entry: FoodEntry): Boolean = runCatching {
         if (!isAvailable()) return false
-        // Full NutritionRecord write — see upstream fud-ai for complete impl
+        val zoneOffset = ZoneOffset.systemDefault().rules.getOffset(entry.timestamp)
+        val record = NutritionRecord(
+            startTime = entry.timestamp,
+            endTime = entry.timestamp.plusSeconds(60),
+            startZoneOffset = zoneOffset,
+            endZoneOffset = zoneOffset,
+            metadata = androidx.health.connect.client.records.metadata.Metadata.manualEntry(),
+            energy = Energy.kilocalories(entry.calories.toDouble()),
+            protein = Mass.grams(entry.protein),
+            totalCarbohydrate = Mass.grams(entry.carbs),
+            totalFat = Mass.grams(entry.fat),
+            mealType = when (entry.mealType) {
+                com.hectorta.chiefmunch.models.MealType.BREAKFAST -> HealthConnectMealType.MEAL_TYPE_BREAKFAST
+                com.hectorta.chiefmunch.models.MealType.LUNCH -> HealthConnectMealType.MEAL_TYPE_LUNCH
+                com.hectorta.chiefmunch.models.MealType.DINNER -> HealthConnectMealType.MEAL_TYPE_DINNER
+                com.hectorta.chiefmunch.models.MealType.SNACK -> HealthConnectMealType.MEAL_TYPE_SNACK
+                else -> HealthConnectMealType.MEAL_TYPE_UNKNOWN
+            }
+        )
+        client().insertRecords(listOf(record))
         true
     }.getOrDefault(false)
 
@@ -41,6 +67,29 @@ class HealthConnectManager(private val context: Context) {
 
     suspend fun writeWeight(entry: WeightEntry): Boolean = runCatching {
         if (!isAvailable()) return false
+        val zoneOffset = ZoneOffset.systemDefault().rules.getOffset(entry.date)
+        val record = WeightRecord(
+            time = entry.date,
+            zoneOffset = zoneOffset,
+            metadata = androidx.health.connect.client.records.metadata.Metadata.manualEntry(),
+            weight = Mass.kilograms(entry.weightKg)
+        )
+        client().insertRecords(listOf(record))
+        true
+    }.getOrDefault(false)
+
+    suspend fun writeHydration(ml: Int, timestamp: Instant): Boolean = runCatching {
+        if (!isAvailable()) return false
+        val zoneOffset = ZoneOffset.systemDefault().rules.getOffset(timestamp)
+        val record = HydrationRecord(
+            startTime = timestamp,
+            endTime = timestamp.plusSeconds(60),
+            startZoneOffset = zoneOffset,
+            endZoneOffset = zoneOffset,
+            metadata = androidx.health.connect.client.records.metadata.Metadata.manualEntry(),
+            volume = Volume.milliliters(ml.toDouble())
+        )
+        client().insertRecords(listOf(record))
         true
     }.getOrDefault(false)
 
@@ -103,6 +152,7 @@ class HealthConnectManager(private val context: Context) {
         val permissions = setOf(
             HealthPermission.getWritePermission(NutritionRecord::class),
             HealthPermission.getWritePermission(WeightRecord::class),
+            HealthPermission.getWritePermission(HydrationRecord::class),
             HealthPermission.getReadPermission(SleepSessionRecord::class),
             HealthPermission.getReadPermission(StepsRecord::class),
             HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class)

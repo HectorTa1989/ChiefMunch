@@ -4,6 +4,9 @@ import com.hectorta.chiefmunch.data.KeyStore
 import com.hectorta.chiefmunch.data.PreferencesStore
 import com.hectorta.chiefmunch.models.AIProvider
 import com.hectorta.chiefmunch.models.ChatMessage
+import com.hectorta.chiefmunch.models.FoodEntry
+import com.hectorta.chiefmunch.models.WeightEntry
+import com.hectorta.chiefmunch.models.UserProfile
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
 import okhttp3.MediaType.Companion.toMediaType
@@ -38,7 +41,12 @@ class ChatService(
         When you don't know something, say so.
     """.trimIndent()
 
-    suspend fun chat(history: List<ChatMessage>): ChatMessage {
+    suspend fun chat(
+        history: List<ChatMessage>,
+        foodEntries: List<FoodEntry>,
+        weightLogs: List<WeightEntry>,
+        profile: UserProfile?
+    ): ChatMessage = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val providerName = prefs.selectedAIProvider.first() ?: AIProvider.GEMINI.name
         val provider = runCatching {
             AIProvider.valueOf(providerName.uppercase().replace(" ", "_").replace("-", "_"))
@@ -61,7 +69,44 @@ class ChatService(
                 append("\nIf the user asks about energy, diet, or fatigue, mention/use these metrics empathetically (e.g. recommend magnesium/sleep prep foods if sleep is low, or refueling options if steps/calories are high).")
             }
         }
-        val dynamicPrompt = SYSTEM_PROMPT + healthContext
+
+        val todayCals = foodEntries.sumOf { it.calories }
+        val todayProt = foodEntries.sumOf { it.protein }
+        val todayCarbs = foodEntries.sumOf { it.carbs }
+        val todayFat = foodEntries.sumOf { it.fat }
+
+        val foodStr = foodEntries.joinToString("\n") { e ->
+            "- ${e.name} (${e.calories} kcal, P: ${e.protein.toInt()}g, C: ${e.carbs.toInt()}g, F: ${e.fat.toInt()}g)"
+        }
+
+        val weightStr = weightLogs.takeLast(5).joinToString("\n") { e ->
+            "- ${e.date}: ${e.weightKg} kg"
+        }
+
+        val dynamicPrompt = """
+            You are ChiefMunch AI Coach, a friendly and knowledgeable nutrition assistant.
+
+            [User Profile]
+            - Goal: ${profile?.goal?.displayName ?: "maintain weight"}
+            - Target Calories: ${profile?.effectiveCalories ?: 2000} kcal
+            - Target Protein: ${profile?.effectiveProtein ?: 150}g
+            - Target Carbs: ${profile?.effectiveCarbs ?: 200}g
+            - Target Fat: ${profile?.effectiveFat ?: 65}g
+
+            [Logged Food Today]
+            ${foodStr.ifBlank { "(No food logged today yet)" }}
+            - Total: $todayCals/${profile?.effectiveCalories ?: 2000} kcal (P: ${todayProt.toInt()}g, C: ${todayCarbs.toInt()}g, F: ${todayFat.toInt()}g)
+
+            [Recent Weight History]
+            ${weightStr.ifBlank { "(No weight logs recorded yet)" }}
+            $healthContext
+
+            Role and Instructions:
+            1. Keep responses concise (2-4 sentences).
+            2. Analyze the user's logged food eaten today and weight history relative to their body goal.
+            3. Proactively suggest healthy food choices (e.g. high-protein snacks if protein is low, or lower calorie choices if near budget) and exercise suggestions (e.g. cardio, walking, strength training) that will help them keep up with their body goal.
+            4. Be supportive, evidence-based, and practical.
+        """.trimIndent()
 
         val content = try {
             when (provider) {
@@ -79,7 +124,7 @@ class ChatService(
             }
         }
 
-        return ChatMessage(
+        ChatMessage(
             id        = UUID.randomUUID(),
             role      = ChatMessage.Role.ASSISTANT,
             content   = content,

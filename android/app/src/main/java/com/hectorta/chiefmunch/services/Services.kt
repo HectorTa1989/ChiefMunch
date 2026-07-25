@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
@@ -54,8 +56,33 @@ class NotificationService(private val context: Context) {
 
     class BootReceiver : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: android.content.Intent?) {
-            // Re-arm alarms after device reboot — reads prefs and reschedules
-            // Full implementation reads PreferencesStore via runBlocking and calls scheduleXxx()
+            context ?: return
+            if (intent?.action == android.content.Intent.ACTION_BOOT_COMPLETED) {
+                val app = context.applicationContext as? com.hectorta.chiefmunch.ChiefMunchApp ?: return
+                val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.SupervisorJob())
+                scope.launch {
+                    val container = app.container
+                    if (container.prefs.notificationsEnabled.first() && container.notifications.canPostNotifications()) {
+                        if (container.prefs.streakReminderEnabled.first()) {
+                            container.notifications.scheduleStreakReminder(
+                                container.prefs.streakReminderHour.first(), container.prefs.streakReminderMinute.first()
+                            )
+                        }
+                        if (container.prefs.dailySummaryEnabled.first()) {
+                            container.notifications.scheduleDailySummary(
+                                container.prefs.dailySummaryHour.first(), container.prefs.dailySummaryMinute.first()
+                            )
+                        }
+                        if (container.prefs.weightReminderEnabled.first()) {
+                            container.notifications.scheduleWeightReminder()
+                        }
+                        val profile = container.profileRepository.current()
+                        if (container.prefs.bodyFatReminderEnabled.first() && profile?.bodyFatPercentage != null) {
+                            container.notifications.scheduleBodyFatReminder()
+                        }
+                    }
+                }
+            }
         }
     }
 
