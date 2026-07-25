@@ -29,12 +29,18 @@ class FoodStore {
     func add(_ entry: FoodEntry) {
         entries.append(entry)
         persist()
+        Task {
+            await HealthKitManager.shared.writeNutrition(entry: entry)
+        }
     }
 
     func update(_ entry: FoodEntry) {
         if let idx = entries.firstIndex(where: { $0.id == entry.id }) {
             entries[idx] = entry
             persist()
+            Task {
+                await HealthKitManager.shared.writeNutrition(entry: entry)
+            }
         }
     }
 

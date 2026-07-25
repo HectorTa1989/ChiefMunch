@@ -16,7 +16,6 @@ struct OpenFoodFactsService {
         }
         
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let status = root["status"] as? String, status == "success",
               let product = root["product"] as? [String: Any] else {
             return nil
         }
@@ -24,8 +23,16 @@ struct OpenFoodFactsService {
         let nutriments = product["nutriments"] as? [String: Any]
         
         func nut(_ key: String) -> Double? {
-            return (nutriments?["\(key)_100g"] as? NSNumber)?.doubleValue
-                ?? (nutriments?["\(key)_100g"] as? Double)
+            if let num = (nutriments?["\(key)_100g"] as? NSNumber)?.doubleValue {
+                return num
+            }
+            if let dbl = nutriments?["\(key)_100g"] as? Double {
+                return dbl
+            }
+            if let str = nutriments?["\(key)_100g"] as? String {
+                return Double(str)
+            }
+            return nil
         }
         
         let name = (product["product_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)

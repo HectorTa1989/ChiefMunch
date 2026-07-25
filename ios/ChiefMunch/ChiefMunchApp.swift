@@ -6,6 +6,7 @@
 import SwiftUI
 import HealthKit
 import WidgetKit
+import Network
 
 @main
 struct ChiefMunchApp: App {
@@ -19,6 +20,9 @@ struct ChiefMunchApp: App {
     @State private var storeManager       = StoreManager()   // RevenueCat
     @State private var waterStore         = WaterStore()
     @State private var customFoodStore    = CustomFoodStore()
+
+    private let monitor = NWPathMonitor()
+    private let monitorQueue = DispatchQueue(label: "NetworkMonitor")
 
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @AppStorage("appearanceMode")         private var appearanceMode = "system"
@@ -78,6 +82,26 @@ struct ChiefMunchApp: App {
             .preferredColorScheme(colorScheme)
             .onAppear {
                 AppThemeColor.applyAppIconIfNeeded(for: AppThemeColor.color(for: appThemeColorRaw))
+                
+                // Monitor network to trigger offline sync retries
+                monitor.pathUpdateHandler = { path in
+                    if path.status == .satisfied {
+                        Task {
+                            await SyncQueueStore.shared.sync(foodStore: foodStore)
+                        }
+                    }
+                }
+                monitor.start(queue: monitorQueue)
+                
+                // Initial sync check
+                Task {
+                    await SyncQueueStore.shared.sync(foodStore: foodStore)
+                }
+                
+                // Rearm notification alarms if enabled
+                if notificationsEnabled {
+                    notificationManager.rearmNotifications(enabled: true)
+                }
             }
             .onChange(of: appThemeColorRaw) { _, newValue in
                 AppThemeColor.applyAppIconIfNeeded(for: AppThemeColor.color(for: newValue))

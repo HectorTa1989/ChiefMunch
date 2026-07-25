@@ -131,6 +131,22 @@ struct GeminiService {
         return try parseAnalysis(raw)
     }
 
+    // Feature 3: Scan a nutrition label via OCR and parse nutrients.
+    static func analyzeNutritionLabel(
+        image: UIImage,
+        onProgress: @escaping (String) -> Void = { _ in }
+    ) async throws -> FoodAnalysis {
+        onProgress("Estimating nutrients...")
+        let resizedImage = image.resizedToMaxDimension(800)
+        let imageData = resizedImage.jpegData(compressionQuality: 0.65)
+        let raw = try await callAI(prompt: nutritionLabelScanPrompt, imageDataList: imageData.map { [$0] } ?? [])
+        let items = try parseAnalysis(raw)
+        guard let first = items.first else {
+            throw AnalysisError.parseError("Could not parse nutrition label results")
+        }
+        return first
+    }
+
     // ── AI routing ────────────────────────────────────────────
 
     static let useAdvancedAIWaterfall = true
@@ -493,6 +509,32 @@ struct GeminiService {
     - Estimate for the full visible portion of each item shown
     - emoji must be a single food-related emoji
     - Use null for fields you cannot estimate
+    """
+
+    static let nutritionLabelScanPrompt = """
+    Analyze this nutrition label image. Extract the nutritional values per serving.
+    Return ONLY a JSON object with an "items" array containing a single object (no markdown, no explanation):
+    {
+      "items": [
+        {
+          "name": "Product Name (or 'Nutrition Label Log' if unknown)",
+          "calories": 250,
+          "protein": 12.0,
+          "carbs": 30.0,
+          "fat": 8.0,
+          "emoji": "🏷️",
+          "sugar": 5.0,
+          "fiber": 2.0,
+          "sodium": 340.0,
+          "serving_size_grams": 55.0,
+          "confidence": 0.95
+        }
+      ]
+    }
+    Rules:
+    - calories is an integer; all other numbers are doubles
+    - Extract nutrients per serving size as printed on the label.
+    - If a value is not visible or not found, return null.
     """
 
     static func textAnalysisPrompt(_ text: String) -> String {

@@ -297,3 +297,16 @@ struct HealthInsight: Codable, Identifiable {
     let message: String
     let suggestion: String
 }
+
+// ─────────────────────────────────────────────────────────────
+// MARK: - SyncQueueItem
+// ─────────────────────────────────────────────────────────────
+
+struct SyncQueueItem: Codable, Identifiable {
+    var id: String = UUID().uuidString
+    let type: String // "photo" or "text"
+    let filePath: String?
+    let text: String?
+    let timestamp: Double
+    let mealType: MealType
+}

@@ -4,11 +4,7 @@
 
 import SwiftUI
 
-private let cyanAccent  = Color(hex: 0x00D4D4)
-private let bgBase      = Color(hex: 0x09090B)
-private let bgSurface   = Color(hex: 0x0C0C0F)
-private let bgOverlay   = Color(hex: 0x27272A)
-private let textMuted   = Color(hex: 0x52525B)
+// Use global dynamic colors defined in Theme.swift
 
 enum Tab: String, CaseIterable {
     case home, progress, coach, settings, about
