@@ -50,7 +50,11 @@ class FoodRepository(
     suspend fun updateEntry(entry: FoodEntry) {
         val current = prefs.foodEntries.first().toMutableList()
         val idx = current.indexOfFirst { it.id == entry.id }
-        if (idx >= 0) { current[idx] = entry; prefs.setFoodEntries(current) }
+        if (idx >= 0) {
+            current[idx] = entry
+            prefs.setFoodEntries(current)
+            health?.updateNutrition(entry)
+        }
     }
 
     suspend fun delete(entry: FoodEntry) {

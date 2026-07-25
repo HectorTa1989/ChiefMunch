@@ -221,6 +221,15 @@ class PreferencesStore(private val context: Context) {
         ds.edit { it[Keys.EXERCISE_LOGS] = json.encodeToString(ListSerializer(ExerciseEntry.serializer()), entries) }
     }
 
+    val syncQueue: Flow<List<SyncQueueItem>> = ds.data.map { prefs ->
+        prefs[Keys.SYNC_QUEUE]?.let {
+            runCatching { json.decodeFromString(ListSerializer(SyncQueueItem.serializer()), it) }.getOrNull()
+        } ?: emptyList()
+    }
+    suspend fun setSyncQueue(items: List<SyncQueueItem>) {
+        ds.edit { it[Keys.SYNC_QUEUE] = json.encodeToString(ListSerializer(SyncQueueItem.serializer()), items) }
+    }
+
     // ── Wipe ─────────────────────────────────────────────────────────────────
     suspend fun clearAll() { ds.edit { it.clear() } }
 
@@ -264,5 +273,6 @@ class PreferencesStore(private val context: Context) {
         val FATSECRET_CLIENT_SECRET       = stringPreferencesKey("fatsecretClientSecret")
         val CUSTOM_FOODS                  = stringPreferencesKey("customFoods")
         val EXERCISE_LOGS                 = stringPreferencesKey("exerciseLogs")
+        val SYNC_QUEUE                    = stringPreferencesKey("syncQueue")
     }
 }

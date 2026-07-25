@@ -227,3 +227,13 @@ data class ExerciseEntry(
     val notes: String? = null
 )
 
+@Serializable
+data class SyncQueueItem(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val type: String, // "photo" or "text"
+    val filePath: String? = null,
+    val text: String? = null,
+    val timestamp: Long = System.currentTimeMillis(),
+    val mealType: MealType
+)
+
