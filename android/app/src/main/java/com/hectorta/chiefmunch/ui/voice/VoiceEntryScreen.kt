@@ -442,8 +442,9 @@ private fun VoiceResultCard(
                                     fontWeight = FontWeight.Bold,
                                     style = MaterialTheme.typography.bodyMedium
                                 )
+                                val fiberPart = currentItem.fiber?.let { " • Fb: ${(it * qty).toInt()}g" } ?: ""
                                 Text(
-                                    "P: ${(currentItem.protein * qty).toInt()}g • C: ${(currentItem.carbs * qty).toInt()}g • F: ${(currentItem.fat * qty).toInt()}g",
+                                    "P: ${(currentItem.protein * qty).toInt()}g • C: ${(currentItem.carbs * qty).toInt()}g • F: ${(currentItem.fat * qty).toInt()}g$fiberPart",
                                     color = TextMuted,
                                     style = MaterialTheme.typography.labelSmall
                                 )

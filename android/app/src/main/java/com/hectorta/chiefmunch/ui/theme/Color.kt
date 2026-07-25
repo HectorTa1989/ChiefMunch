@@ -9,22 +9,35 @@ import androidx.compose.ui.graphics.Color
 // ──────────────────────────────────────────────────────────────
 
 // Accent — Cyan neon
-val CyanAccent      = Color(0xFF00D4D4)
-val CyanGlow        = Color(0xFF00FFFF)
-val CyanDim         = Color(0xFF007A7A)
-val CyanAccentBg    = Color(0x1A00D4D4)   // 10% opacity
+// Accent — dynamic driven by AppColors
+val CyanAccent: Color
+    get() = AppColors.Accent
+val CyanGlow: Color
+    get() = AppColors.AccentGlow
+val CyanDim: Color
+    get() = AppColors.Accent.copy(alpha = 0.6f)
+val CyanAccentBg: Color
+    get() = AppColors.Accent.copy(alpha = 0.1f)
 
-// Backgrounds (zinc near-blacks)
-val BgBase          = Color(0xFF09090B)   // true app background
-val BgSurface       = Color(0xFF0C0C0F)  // cards / sheets
-val BgSurface2      = Color(0xFF141418)  // elevated / selected
-val BgSurface3      = Color(0xFF1A1A1F)  // pressed / progress track
-val BgOverlay       = Color(0xFF27272A)  // dividers, borders
+// Backgrounds (zinc near-blacks or light bases depending on mode)
+val BgBase: Color
+    get() = if (AppColors.IsDark) Color(0xFF09090B) else Color(0xFFF4F4F5)
+val BgSurface: Color
+    get() = if (AppColors.IsDark) Color(0xFF0C0C0F) else Color(0xFFFFFFFF)
+val BgSurface2: Color
+    get() = if (AppColors.IsDark) Color(0xFF141418) else Color(0xFFE4E4E7)
+val BgSurface3: Color
+    get() = if (AppColors.IsDark) Color(0xFF1A1A1F) else Color(0xFFD4D4D8)
+val BgOverlay: Color
+    get() = if (AppColors.IsDark) Color(0xFF27272A) else Color(0xFFD4D4D8)
 
 // Typography
-val TextPrimary     = Color(0xFFFAFAFA)
-val TextSecondary   = Color(0xFFA1A1AA)
-val TextMuted       = Color(0xFF52525B)
+val TextPrimary: Color
+    get() = if (AppColors.IsDark) Color(0xFFFAFAFA) else Color(0xFF09090B)
+val TextSecondary: Color
+    get() = if (AppColors.IsDark) Color(0xFFA1A1AA) else Color(0xFF71717A)
+val TextMuted: Color
+    get() = if (AppColors.IsDark) Color(0xFF52525B) else Color(0xFFA1A1AA)
 
 // Semantic
 val ColorSuccess    = Color(0xFF34D399)
@@ -59,10 +72,13 @@ enum class AppThemeColor(
 
 object AppColors {
     private var _themeColor: AppThemeColor = AppThemeColor.CYAN
+    private var _isDark: Boolean = true
 
     fun setThemeColor(t: AppThemeColor) { _themeColor = t }
+    fun setIsDark(d: Boolean)           { _isDark = d }
 
     val ThemeColor get() = _themeColor
+    val IsDark get() = _isDark
 
     // Accent shortcuts
     val Accent      get() = _themeColor.start

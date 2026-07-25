@@ -35,6 +35,7 @@ fun ChiefMunchTheme(
     content: @Composable () -> Unit
 ) {
     AppColors.setThemeColor(themeColor)
+    AppColors.setIsDark(darkTheme)
     MaterialTheme(
         colorScheme = buildColorScheme(themeColor),
         typography  = Typography,
