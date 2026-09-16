@@ -491,7 +491,7 @@ struct WaterTrackCard: View {
                     RoundedRectangle(cornerRadius: 6)
                         .stroke(cyanAccent.opacity(0.3), lineWidth: 2)
                         .frame(width: 30, height: 50)
-                    
+
                     RoundedRectangle(cornerRadius: 4)
                         .fill(cyanAccent.opacity(0.7))
                         .frame(width: 26, height: CGFloat(min(progress, 1.0) * 46))
@@ -626,10 +626,11 @@ struct WeightSliderDialog: View {
     @State private var sliderValue: Double
 
     init(currentWeight: Double, useMetric: Bool, onSave: @escaping (Double) -> Void, onDismiss: @escaping () -> Void) {
+        self.currentWeight = currentWeight
         self.useMetric = useMetric
         self.onSave = onSave
         self.onDismiss = onDismiss
-        
+
         let initialVal = useMetric ? currentWeight : (currentWeight * 2.20462)
         self._sliderValue = State(initialValue: initialVal)
     }
@@ -653,7 +654,7 @@ struct WeightSliderDialog: View {
                 Text(displayValueString)
                     .font(.system(size: 36, weight: .black))
                     .foregroundColor(cyanAccent)
-                
+
                 Slider(
                     value: $sliderValue,
                     in: useMetric ? 40.0...180.0 : 90.0...400.0,
@@ -685,7 +686,7 @@ struct WeightSliderDialog: View {
                         .background(cyanAccent)
                         .cornerRadius(12)
                 }
-                
+
                 Button(action: onDismiss) {
                     Text("Cancel")
                         .font(.system(size: 15))

@@ -338,7 +338,7 @@ class StoreManager {
         }
     }
 
-    private static func describe(_ period: SubscriptionPeriod) -> String {
+    private static func describe(_ period: RevenueCat.SubscriptionPeriod) -> String {
         let unit: String
         switch period.unit {
         case .day:   unit = "day"

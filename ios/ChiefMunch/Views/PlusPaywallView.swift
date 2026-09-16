@@ -39,13 +39,20 @@ struct PlusPaywallView: View {
     /// changed and A/B tested without an app update.
     private var dashboardPaywall: some View {
         VStack(spacing: 0) {
-            RevenueCatUI.PaywallView(offering: storeManager.currentOffering, displayCloseButton: true)
-                .onPurchaseCompleted { customerInfo in
-                    storeManager.apply(customerInfo)
+            Group {
+                if let offering = storeManager.currentOffering {
+                    RevenueCatUI.PaywallView(offering: offering, displayCloseButton: true)
+                } else {
+                    // Offerings still loading: RevenueCat resolves the current one itself.
+                    RevenueCatUI.PaywallView(displayCloseButton: true)
                 }
-                .onRestoreCompleted { customerInfo in
-                    storeManager.apply(customerInfo)
-                }
+            }
+            .onPurchaseCompleted { customerInfo in
+                storeManager.apply(customerInfo)
+            }
+            .onRestoreCompleted { customerInfo in
+                storeManager.apply(customerInfo)
+            }
             PaywallFooterLinks()
                 .padding(.vertical, 8)
         }
