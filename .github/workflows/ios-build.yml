@@ -56,6 +56,19 @@ jobs:
             OTHER_SWIFT_FLAGS='$(inherited) -continue-building-after-errors' \
             2>&1 | tee "$RUNNER_TEMP/build.log"
 
+      - name: Compile Release configuration (simulator, unsigned)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project ChiefMunch.xcodeproj \
+            -scheme ChiefMunch \
+            -configuration Release \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd-release" \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee -a "$RUNNER_TEMP/build.log" | grep -E "error:|\*\* BUILD"
+
       - name: Summarize compiler errors
         if: failure()
         run: |
