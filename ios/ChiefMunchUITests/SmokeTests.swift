@@ -63,8 +63,9 @@ final class SmokeTests: XCTestCase {
 
         field.tap()
         field.typeText("hello")
-        XCTAssertTrue(field.isHittable, "Coach input is hidden behind the keyboard")
+        Thread.sleep(forTimeInterval: 1)  // keyboard animation
         save(app, "07-coach-typing")
+        XCTAssertTrue(field.isHittable, "Coach input is hidden behind the keyboard")
     }
 
     /// Onboarded user: Settings shows the plan row and it opens the paywall.

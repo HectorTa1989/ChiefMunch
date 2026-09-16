@@ -98,8 +98,9 @@ struct ContentView: View {
                     .tag(Tab.about)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            // Container only: screens still move up for the keyboard.
-            .ignoresSafeArea(.container, edges: .bottom)
+            // Page-style TabView doesn't pass keyboard insets to its pages
+            // reliably, so screens that need it (Coach) track the keyboard themselves.
+            .ignoresSafeArea(edges: .bottom)
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { contentBottom = $0 }
             .environment(\.bottomBarInset, max(0, contentBottom - tabBarTop))
 

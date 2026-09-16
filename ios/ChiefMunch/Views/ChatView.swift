@@ -4,6 +4,7 @@
 // Dark bg · Cyan AI bubbles (dark text) · Dark user bubbles
 
 import SwiftUI
+import UIKit
 
 // Use global dynamic colors defined in Theme.swift
 
@@ -19,6 +20,7 @@ struct ChatView: View {
     @State private var isTyping  = false
     @FocusState private var inputFocused: Bool
     @Environment(\.bottomBarInset) private var bottomBarInset
+    @State private var keyboardHeight: CGFloat = 0
 
     var body: some View {
         NavigationStack {
@@ -99,10 +101,17 @@ struct ChatView: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
-                    // The tab bar floats over this screen; while typing, the
-                    // keyboard covers it instead, so no extra room is needed.
-                    .padding(.bottom, inputFocused ? 0 : bottomBarInset)
+                    // Keep the input above whichever is taller: the floating tab
+                    // bar, or the keyboard (which covers the tab bar while shown).
+                    .padding(.bottom, max(bottomBarInset, keyboardHeight))
                     .background(bgSurface)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
+                    let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+                    withAnimation(.easeOut(duration: 0.25)) { keyboardHeight = frame?.height ?? 0 }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                    withAnimation(.easeOut(duration: 0.25)) { keyboardHeight = 0 }
                 }
             }
             .navigationTitle("ChiefMunch AI Coach")
