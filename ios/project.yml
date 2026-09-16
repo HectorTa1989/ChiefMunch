@@ -61,11 +61,30 @@ targets:
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
 
+  ChiefMunchUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: ChiefMunchUITests
+    dependencies:
+      - target: ChiefMunch
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.hectorta.chiefmunch.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: ChiefMunch
+        TARGETED_DEVICE_FAMILY: "1"
+
 schemes:
   ChiefMunch:
     build:
       targets:
         ChiefMunch: all
+        ChiefMunchUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - ChiefMunchUITests
     run:
       config: Debug
       storeKitConfiguration: ChiefMunch/Products.storekit

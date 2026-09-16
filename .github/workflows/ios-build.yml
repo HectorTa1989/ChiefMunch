@@ -69,6 +69,54 @@ jobs:
           path: ${{ runner.temp }}/build.log
           retention-days: 7
 
+  smoke:
+    # Launch the app on a simulator and drive onboarding → Settings → paywall.
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Create simulator
+        id: sim
+        run: |
+          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "import sys,json; r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']]; print(r[-1]['identifier'])")
+          DEVICE=$(xcrun simctl list devicetypes -j | python3 -c "import sys,json; d=[x['identifier'] for x in json.load(sys.stdin)['devicetypes'] if x['name'].startswith('iPhone') and 'Pro' not in x['name'] and 'SE' not in x['name'] and 'mini' not in x['name']]; print(d[-1])")
+          UDID=$(xcrun simctl create smoke "$DEVICE" "$RUNTIME")
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          echo "Simulator $UDID ($DEVICE, $RUNTIME)"
+
+      - name: UI smoke tests
+        working-directory: ios
+        env:
+          # xcodebuild forwards TEST_RUNNER_* variables to the test runner, prefix stripped.
+          TEST_RUNNER_SMOKE_SCREENSHOT_DIR: ${{ runner.temp }}/screenshots
+        run: |
+          set -o pipefail
+          xcodebuild test             -project ChiefMunch.xcodeproj             -scheme ChiefMunch             -destination "id=${{ steps.sim.outputs.udid }}"             -derivedDataPath "$RUNNER_TEMP/dd"             -resultBundlePath "$RUNNER_TEMP/smoke.xcresult"             CODE_SIGNING_ALLOWED=NO             2>&1 | tee "$RUNNER_TEMP/smoke.log" | grep -E "Test Case|error:|failed|passed|\*\* TEST"
+
+      - name: Upload screenshots and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-smoke
+          path: |
+            ${{ runner.temp }}/screenshots
+            ${{ runner.temp }}/smoke.log
+          retention-days: 7
+
   release:
     if: github.event_name == 'workflow_dispatch' && inputs.upload_to_testflight
     needs: build
