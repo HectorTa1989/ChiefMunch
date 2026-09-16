@@ -44,7 +44,12 @@ class OnboardingViewModel(private val container: AppContainer) : ViewModel() {
     fun setAppearanceMode(v: String)    { _state.value = _state.value.copy(appearanceMode = v) }
     fun setGeminiKey(v: String)         { _state.value = _state.value.copy(geminiKey = v) }
 
-    fun save() {
+    /**
+     * Persist the profile, then call [onSaved]. Navigate only from [onSaved]: leaving onboarding
+     * clears this ViewModel, and a cancelled save used to drop the completed flag, so the next
+     * launch started onboarding again.
+     */
+    fun save(onSaved: () -> Unit) {
         viewModelScope.launch {
             val s = _state.value
             
@@ -88,6 +93,7 @@ class OnboardingViewModel(private val container: AppContainer) : ViewModel() {
                 container.prefs.setSelectedAIProvider("Google Gemini")
             }
             container.prefs.setOnboardingCompleted(true)
+            onSaved()
         }
     }
 }

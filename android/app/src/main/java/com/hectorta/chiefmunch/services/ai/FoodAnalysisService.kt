@@ -1,5 +1,9 @@
 package com.hectorta.chiefmunch.services.ai
 
+import com.hectorta.chiefmunch.billing.AiRequestKind
+import com.hectorta.chiefmunch.billing.AiTier
+import com.hectorta.chiefmunch.billing.ProxyAuthInterceptor
+import com.hectorta.chiefmunch.billing.ServerQuotaException
 import com.hectorta.chiefmunch.data.KeyStore
 import com.hectorta.chiefmunch.data.PreferencesStore
 import com.hectorta.chiefmunch.models.AIProvider
@@ -41,12 +45,17 @@ data class FoodAnalysis(
 class FoodAnalysisService(
     private val prefs: PreferencesStore,
     private val keyStore: KeyStore,
+    private val entitlements: com.hectorta.chiefmunch.billing.EntitlementGate,
     private val client: OkHttpClient = defaultClient
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
     companion object {
         const val USE_ADVANCED_AI_WATERFALL = true
+
+        /** Our Gemini proxy. The Worker only accepts allowlisted models. */
+        private const val PROXY_GEMINI_BASE =
+            "https://chiefmunch-email-worker.hectorta1989.workers.dev/proxy"
         val defaultClient: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
@@ -206,8 +215,9 @@ class FoodAnalysisService(
         imageBytes: ByteArray,
         widthCm: Double? = null,
         heightCm: Double? = null,
-        onProgress: (String) -> Unit = {}
-    ): List<FoodAnalysis> = coroutineScope {
+        onProgress: (String) -> Unit = {},
+        raisePaywall: Boolean = true
+    ): List<FoodAnalysis> = entitlements.metered(AiRequestKind.SCAN, raisePaywall) {
         onProgress("Analyzing image...")
         val identifiedFoods = RAGService.identifyImageFoods(imageBytes, this@FoodAnalysisService)
         
@@ -231,20 +241,25 @@ class FoodAnalysisService(
         parseAnalysis(raw)
     }
 
-    suspend fun analyzeText(description: String, onProgress: (String) -> Unit = {}): List<FoodAnalysis> {
+    suspend fun analyzeText(
+        description: String,
+        onProgress: (String) -> Unit = {},
+        raisePaywall: Boolean = true
+    ): List<FoodAnalysis> = entitlements.metered(AiRequestKind.SCAN, raisePaywall) {
         onProgress("Querying databases...")
         val ragContext = RAGService.performRag(description, prefs, keyStore, this)
-        
+
         onProgress("Estimating macros...")
         val raw = callProvider(TEXT_ANALYSIS_PROMPT_TEMPLATE(description) + ragContext, null)
-        return parseAnalysis(raw)
+        parseAnalysis(raw)
     }
 
     /** Feature 6: Batch recipe splitter — returns macros per 1/[portions] of the batch. */
-    suspend fun analyzeRecipe(ingredients: String, portions: Int): List<FoodAnalysis> {
-        val raw = callProvider(RECIPE_SPLIT_PROMPT(ingredients, portions.coerceAtLeast(1)), null)
-        return parseAnalysis(raw)
-    }
+    suspend fun analyzeRecipe(ingredients: String, portions: Int): List<FoodAnalysis> =
+        entitlements.metered(AiRequestKind.SCAN) {
+            val raw = callProvider(RECIPE_SPLIT_PROMPT(ingredients, portions.coerceAtLeast(1)), null)
+            parseAnalysis(raw)
+        }
 
     suspend fun syncOfflineQueue(foodRepository: com.hectorta.chiefmunch.data.FoodRepository) {
         val items = prefs.syncQueue.first()
@@ -257,7 +272,9 @@ class FoodAnalysisService(
                     val file = java.io.File(item.filePath)
                     if (file.exists()) {
                         val bytes = file.readBytes()
-                        val analysisList = analyzeImage(bytes)
+                        // Background replay: still metered, but must not throw a
+                        // paywall over whatever the user is currently doing.
+                        val analysisList = analyzeImage(bytes, raisePaywall = false)
                         for (analysis in analysisList) {
                             val entry = com.hectorta.chiefmunch.models.FoodEntry(
                                 name = analysis.name,
@@ -280,7 +297,7 @@ class FoodAnalysisService(
                         file.delete()
                     }
                 } else if (item.type == "text" && item.text != null) {
-                    val analysisList = analyzeText(item.text)
+                    val analysisList = analyzeText(item.text, raisePaywall = false)
                     for (analysis in analysisList) {
                         val entry = com.hectorta.chiefmunch.models.FoodEntry(
                             name = analysis.name,
@@ -308,18 +325,20 @@ class FoodAnalysisService(
     }
 
     /** Feature 2: Re-analyse a food image with restaurant context for higher accuracy. */
-    suspend fun analyzeImageWithContext(imageBytes: ByteArray, restaurantName: String): List<FoodAnalysis> {
-        val combinedPrompt = FOOD_ANALYSIS_PROMPT + "\n\n" + RESTAURANT_CONTEXT_PROMPT(restaurantName)
-        val raw = callProvider(combinedPrompt, imageBytes)
-        return parseAnalysis(raw)
-    }
+    suspend fun analyzeImageWithContext(imageBytes: ByteArray, restaurantName: String): List<FoodAnalysis> =
+        entitlements.metered(AiRequestKind.SCAN) {
+            val combinedPrompt = FOOD_ANALYSIS_PROMPT + "\n\n" + RESTAURANT_CONTEXT_PROMPT(restaurantName)
+            val raw = callProvider(combinedPrompt, imageBytes)
+            parseAnalysis(raw)
+        }
 
     /** Feature 3: Scan a nutrition label via OCR and parse nutrients. */
-    suspend fun analyzeNutritionLabel(imageBytes: ByteArray): FoodAnalysis {
-        val raw = callProvider(NUTRITION_LABEL_SCAN_PROMPT, imageBytes)
-        val items = parseAnalysis(raw)
-        return items.firstOrNull() ?: throw IllegalStateException("Could not parse nutrition label")
-    }
+    suspend fun analyzeNutritionLabel(imageBytes: ByteArray): FoodAnalysis =
+        entitlements.metered(AiRequestKind.SCAN) {
+            val raw = callProvider(NUTRITION_LABEL_SCAN_PROMPT, imageBytes)
+            val items = parseAnalysis(raw)
+            items.firstOrNull() ?: throw IllegalStateException("Could not parse nutrition label")
+        }
 
     // ── Provider routing ───────────────────────────────────────────────
 
@@ -343,43 +362,63 @@ class FoodAnalysisService(
     }
 
     private suspend fun callProvider(prompt: String, imageBytes: ByteArray?): String {
+        // BYOK takes precedence over the waterfall. A user who supplied a key
+        // asked for that provider specifically, and silently falling back to
+        // our proxy would both ignore them and spend our budget.
+        val own = entitlements.ownProvider()
+        if (own != null) {
+            // The selected model must belong to this provider (the pref is shared
+            // across providers, so it can be stale) — unless the provider has no
+            // curated list, as with a custom OpenAI-compatible endpoint.
+            val model = prefs.selectedAIModel.first()
+                ?.takeIf { it.isNotBlank() && (own.models.isEmpty() || it in own.models) }
+                ?: own.models.firstOrNull()
+                ?: "gemini-2.5-flash"
+            val (baseUrl, apiKey) = keyStore.resolveBaseUrlAndKey(own)
+            android.util.Log.d("FoodAnalysisService", "BYOK: routing to ${own.name} / $model")
+            return when (own) {
+                AIProvider.GEMINI    -> callGemini(baseUrl, model, apiKey, prompt, imageBytes)
+                AIProvider.ANTHROPIC -> callAnthropic(
+                    baseUrl, model, apiKey ?: error("No Anthropic key"), prompt, imageBytes
+                )
+                else                 -> callOpenAICompatible(baseUrl, own, model, apiKey, prompt, imageBytes)
+            }
+        }
+
         if (USE_ADVANCED_AI_WATERFALL) {
-            // 1. Try Groq
-            val groqKey = keyStore.apiKey(AIProvider.GROQ)
-            if (groqKey != null) {
-                android.util.Log.d("FoodAnalysisService", "Waterfall: Attempting Groq")
+            // Our keys. Plus goes to Gemini 2.5 Flash first — the stronger
+            // vision model, and what the paywall promises. Free starts on
+            // Cloudflare Workers AI, which costs far less, and only reaches
+            // Gemini if that fails. Either way, the other route is the fallback.
+            val cloudflare: suspend () -> String = { callCloudflareProxy(prompt, imageBytes) }
+            val gemini: suspend () -> String = {
+                callGemini(PROXY_GEMINI_BASE, "gemini-2.5-flash", null, prompt, imageBytes)
+            }
+            val routes = if (entitlements.tier() == AiTier.PLUS) {
+                listOf("Gemini" to gemini, "Cloudflare" to cloudflare)
+            } else {
+                listOf("Cloudflare" to cloudflare, "Gemini" to gemini)
+            }
+
+            for ((index, route) in routes.withIndex()) {
+                val (name, call) = route
+                val isLast = index == routes.lastIndex
                 try {
-                    val raw = callOpenAICompatible("https://api.groq.com/openai/v1", AIProvider.GROQ, "llama-3.2-11b-vision-preview", groqKey, prompt, imageBytes)
-                    if (isResponseValid(prompt, raw)) {
-                        android.util.Log.d("FoodAnalysisService", "Waterfall: Groq succeeded with valid response")
-                        return raw
-                    } else {
-                        android.util.Log.w("FoodAnalysisService", "Waterfall: Groq returned invalid response: $raw")
-                    }
+                    val raw = call()
+                    // The last route's answer goes back as-is; parseAnalysis
+                    // reports it if it turns out to be unusable.
+                    if (isLast || isResponseValid(prompt, raw)) return raw
+                    android.util.Log.w("FoodAnalysisService", "Waterfall: $name returned an invalid response")
+                } catch (e: ServerQuotaException) {
+                    throw e // one budget covers every route, so the next would be refused too
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e // never swallow cancellation
                 } catch (e: Exception) {
-                    android.util.Log.e("FoodAnalysisService", "Waterfall: Groq failed", e)
+                    if (isLast) throw e
+                    android.util.Log.e("FoodAnalysisService", "Waterfall: $name failed", e)
                 }
             }
-
-            // 2. Try Cloudflare Proxy
-            android.util.Log.d("FoodAnalysisService", "Waterfall: Attempting Cloudflare proxy")
-            try {
-                val raw = callCloudflareProxy(prompt, imageBytes)
-                if (isResponseValid(prompt, raw)) {
-                    android.util.Log.d("FoodAnalysisService", "Waterfall: Cloudflare proxy succeeded with valid response")
-                    return raw
-                } else {
-                    android.util.Log.w("FoodAnalysisService", "Waterfall: Cloudflare proxy returned invalid response: $raw")
-                }
-            } catch (e: Exception) {
-                android.util.Log.e("FoodAnalysisService", "Waterfall: Cloudflare proxy failed", e)
-            }
-
-            // 3. Try Gemini
-            android.util.Log.d("FoodAnalysisService", "Waterfall: Attempting Gemini")
-            val geminiKey = keyStore.apiKey(AIProvider.GEMINI)
-            val geminiBaseUrl = if (geminiKey != null) "https://generativelanguage.googleapis.com/v1beta" else "https://chiefmunch-email-worker.hectorta1989.workers.dev/proxy"
-            return callGemini(geminiBaseUrl, "gemini-2.5-flash", geminiKey, prompt, imageBytes)
+            error("unreachable: the last waterfall route always returns or throws")
         }
 
         val providerName = prefs.selectedAIProvider.first() ?: AIProvider.GEMINI.name
@@ -549,7 +588,15 @@ class FoodAnalysisService(
                 }
                 val text = resp.body?.string() ?: error("Empty response from AI")
                 if (resp.isSuccessful) return text
-                
+
+                // Our proxy says the user is out of quota. Never retry: the answer
+                // won't change today. Scoped to our host because some providers
+                // (OpenRouter, for one) use 402 for a BYOK user's empty balance,
+                // which is not our paywall's business.
+                if (resp.code == 402 && resp.request.url.host == ProxyAuthInterceptor.PROXY_HOST) {
+                    throw ServerQuotaException.fromBody(text)
+                }
+
                 lastErrorCode = resp.code
                 lastErrorText = text
                 

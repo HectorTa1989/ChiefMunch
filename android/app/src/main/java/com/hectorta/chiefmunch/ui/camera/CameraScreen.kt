@@ -707,7 +707,7 @@ private fun CameraPreviewWithCapture(
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
                         .also { analysis ->
-                            analysis.setAnalyzer(executor) { imageProxy ->
+                            analysis.setAnalyzer(executor) @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class) { imageProxy ->
                                 val mediaImage = imageProxy.image ?: run { imageProxy.close(); return@setAnalyzer }
                                 val image = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
                                 scanner.process(image)

@@ -27,6 +27,8 @@ import com.hectorta.chiefmunch.ui.coach.CoachScreen
 import com.hectorta.chiefmunch.ui.exercise.ExerciseScreen
 import com.hectorta.chiefmunch.ui.home.HomeScreen
 import com.hectorta.chiefmunch.ui.onboarding.OnboardingScreen
+import com.hectorta.chiefmunch.ui.paywall.ManageSubscriptionScreen
+import com.hectorta.chiefmunch.ui.paywall.PaywallScreen
 import com.hectorta.chiefmunch.ui.progress.ProgressScreen
 import com.hectorta.chiefmunch.ui.recent.RecentMealsScreen
 import com.hectorta.chiefmunch.ui.search.FoodSearchScreen
@@ -58,10 +60,15 @@ private object Routes {
     const val SETTINGS_DATABASE_KEYS = "settings_database_keys"
     const val EXERCISE = "exercise"
     const val RECIPE_PARSER = "recipe_parser"
+    const val PAYWALL = "paywall"
+    const val MANAGE_SUBSCRIPTION = "manage_subscription"
 
     val bottomTabs = setOf(HOME, PROGRESS, COACH, SETTINGS)
 }
 
+// Screens manage their own bottom insets (and the tab bar hides during AI
+// analysis), so the Scaffold's content padding is deliberately not applied.
+@android.annotation.SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
 @Composable
 fun ChiefMunchNavHost(
     container: AppContainer,
@@ -81,6 +88,16 @@ fun ChiefMunchNavHost(
 
     LaunchedEffect(currentVersion) {
         updateAvailable = AndroidUpdateChecker.check(context, currentVersion) is AndroidUpdateState.Available
+    }
+
+    // Any AI request refused for quota raises the paywall here, so individual
+    // call sites (camera, voice, recipe, coach) don't each need billing logic.
+    LaunchedEffect(Unit) {
+        container.entitlements.paywallRequests.collect {
+            if (nav.currentDestination?.route != Routes.PAYWALL) {
+                nav.navigate(Routes.PAYWALL)
+            }
+        }
     }
 
     Scaffold(
@@ -171,6 +188,22 @@ fun ChiefMunchNavHost(
                 }
                 composable(Routes.RECIPE_PARSER) {
                     RecipeParserScreen(container = container, onBack = { nav.popBackStack() })
+                }
+                composable(Routes.MANAGE_SUBSCRIPTION) {
+                    ManageSubscriptionScreen(container = container, onDismiss = { nav.popBackStack() })
+                }
+                composable(Routes.PAYWALL) {
+                    PaywallScreen(
+                        container = container,
+                        onDismiss = { nav.popBackStack() },
+                        onUseOwnKey = {
+                            // Replace the paywall rather than stacking on top of it,
+                            // so Back from the key screen returns where the user was.
+                            nav.navigate(Routes.SETTINGS_API_KEY) {
+                                popUpTo(Routes.PAYWALL) { inclusive = true }
+                            }
+                        }
+                    )
                 }
             }
         }

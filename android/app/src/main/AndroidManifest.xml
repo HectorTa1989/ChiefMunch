@@ -93,10 +93,30 @@
             </intent-filter>
         </receiver>
 
-        <!-- Health Connect -->
+        <!-- Privacy policy / Health Connect permissions rationale.
+             Google requires apps declaring Health Connect permissions to handle
+             ACTION_SHOW_PERMISSIONS_RATIONALE (Android 13 and below) and
+             VIEW_PERMISSION_USAGE with the HEALTH_PERMISSIONS category
+             (Android 14+). Both route to the same disclosure screen. -->
         <activity
-            android:name="androidx.health.connect.client.impl.platform.permission.PermissionControllerActivity"
-            android:exported="false" />
+            android:name=".ui.privacy.PrivacyPolicyActivity"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
+            </intent-filter>
+        </activity>
+
+        <activity-alias
+            android:name=".ViewPermissionUsageActivity"
+            android:exported="true"
+            android:permission="android.permission.START_VIEW_PERMISSION_USAGE"
+            android:targetActivity=".ui.privacy.PrivacyPolicyActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
+                <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
+            </intent-filter>
+        </activity-alias>
 
     </application>
 </manifest>

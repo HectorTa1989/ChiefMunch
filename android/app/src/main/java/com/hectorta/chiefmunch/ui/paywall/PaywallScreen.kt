@@ -1,5 +1,8 @@
 package com.hectorta.chiefmunch.ui.paywall
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,47 +21,139 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.hectorta.chiefmunch.billing.BillingViewModel
+import com.hectorta.chiefmunch.AppContainer
+import com.hectorta.chiefmunch.billing.BillingMode
 import com.hectorta.chiefmunch.billing.ChiefMunchProduct
+import com.hectorta.chiefmunch.billing.PlanPeriod
+import com.revenuecat.purchases.CustomerInfo
+import com.revenuecat.purchases.Offering
+import com.revenuecat.purchases.models.StoreTransaction
+import com.revenuecat.purchases.ui.revenuecatui.Paywall
+import com.revenuecat.purchases.ui.revenuecatui.PaywallListener
+import com.revenuecat.purchases.ui.revenuecatui.PaywallOptions
+import com.hectorta.chiefmunch.billing.EntitlementGate
 import com.hectorta.chiefmunch.ui.theme.AppColors
 
 /**
- * Full-screen paywall shown when:
- *  - Free user exhausts their 4 lifetime food-scan quota, or
- *  - User navigates to Upgrade in Settings.
+ * Full-screen paywall, shown when a free user exhausts the daily AI allowance
+ * or taps Upgrade in Settings.
  *
- * Product data is loaded from RevenueCat via [BillingViewModel].
- * If RevenueCat returns no products (SDK not configured, no network),
- * the screen shows a spinner until [BillingViewModel.products] resolves
- * or [BillingViewModel.error] is set.
+ * The BYOK escape hatch at the bottom is deliberate and load-bearing, not a
+ * footnote: ChiefMunch's pitch is that you can always opt out of paying by
+ * supplying your own API key. A paywall that hides that would make the claim
+ * dishonest.
  */
 @Composable
 fun PaywallScreen(
-    billingViewModel: BillingViewModel,
-    onDismiss: () -> Unit
+    container: AppContainer,
+    onDismiss: () -> Unit,
+    onUseOwnKey: () -> Unit
 ) {
-    val products by billingViewModel.products.collectAsState()
-    val isPurchasing by billingViewModel.isPurchasing.collectAsState()
-    val isSubscribed by billingViewModel.isSubscribed.collectAsState()
-    val error by billingViewModel.purchaseError.collectAsState()
+    val billing = container.billing
+    val offering by billing.currentOffering.collectAsState()
+    val isSubscribed by billing.isSubscribed.collectAsState()
+
+    // Refresh on entry so a subscription bought on another device shows up.
+    LaunchedEffect(Unit) { billing.refresh() }
+
+    // Dismiss automatically after successful purchase
+    LaunchedEffect(isSubscribed) {
+        if (isSubscribed) onDismiss()
+    }
+
+    // With RevenueCat configured, the paywall is the one designed in the
+    // RevenueCat dashboard (or RevenueCat's default layout until one is), so
+    // copy, layout and pricing can change — and be A/B tested with
+    // Experiments — without an app update. The custom screen covers the debug
+    // test store and key-less builds.
+    val current = offering
+    if (billing.mode == BillingMode.REVENUECAT && current != null) {
+        DashboardPaywall(container, current, onDismiss, onUseOwnKey)
+    } else if (billing.mode == BillingMode.REVENUECAT) {
+        // Offerings still loading: RevenueCat resolves the current one itself.
+        DashboardPaywall(container, null, onDismiss, onUseOwnKey)
+    } else {
+        CustomPaywall(container, onDismiss, onUseOwnKey)
+    }
+}
+
+@Composable
+private fun DashboardPaywall(
+    container: AppContainer,
+    offering: Offering?,
+    onDismiss: () -> Unit,
+    onUseOwnKey: () -> Unit
+) {
+    val billing = container.billing
+    val options = remember(offering) {
+        PaywallOptions.Builder(dismissRequest = onDismiss)
+            .apply { if (offering != null) setOffering(offering) }
+            .setShouldDisplayDismissButton(true)
+            .setListener(object : PaywallListener {
+                override fun onPurchaseCompleted(customerInfo: CustomerInfo, storeTransaction: StoreTransaction) =
+                    billing.applyCustomerInfo(customerInfo)
+                override fun onRestoreCompleted(customerInfo: CustomerInfo) =
+                    billing.applyCustomerInfo(customerInfo)
+            })
+            .build()
+    }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            Paywall(options)
+        }
+        // The BYOK escape hatch can't be placed inside a dashboard paywall,
+        // so it sits beneath it rather than being dropped.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "Don't want to subscribe?",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            TextButton(onClick = onUseOwnKey) {
+                Text("Use my own API key", fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomPaywall(
+    container: AppContainer,
+    onDismiss: () -> Unit,
+    onUseOwnKey: () -> Unit
+) {
+    val billing = container.billing
+    val products by billing.products.collectAsState()
+    val isPurchasing by billing.isPurchasing.collectAsState()
+    val error by billing.purchaseError.collectAsState()
+
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
 
     var selected by remember { mutableStateOf<ChiefMunchProduct?>(null) }
 
     // Auto-select yearly (best value) when products load
     LaunchedEffect(products) {
         if (selected == null) {
-            selected = products.firstOrNull { it.productId.contains("yearly") }
+            selected = products.firstOrNull { it.period == PlanPeriod.YEARLY }
                 ?: products.firstOrNull()
         }
-    }
-
-    // Dismiss automatically after successful purchase
-    LaunchedEffect(isSubscribed) {
-        if (isSubscribed) onDismiss()
     }
 
     Box(
@@ -111,7 +206,7 @@ fun PaywallScreen(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "No API key needed. Unlimited AI food analysis,\nvoice logging, and your personal nutrition Coach.",
+                text = "No API key needed. Higher daily AI limits, with\nGemini 2.5 Flash first for scans and your Coach.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -119,36 +214,53 @@ fun PaywallScreen(
 
             Spacer(Modifier.height(28.dp))
 
-            // Product cards
-            if (products.isEmpty()) {
-                CircularProgressIndicator(color = AppColors.Calorie)
-            } else {
-                products.forEach { product ->
-                    ProductCard(
-                        product = product,
-                        isSelected = selected?.productId == product.productId,
-                        onClick = { selected = product }
+            // Product cards, or an honest explanation when there is nothing to show.
+            when {
+                products.isNotEmpty() -> {
+                    if (billing.mode == BillingMode.DEBUG_TEST_STORE) {
+                        UnavailableNotice("Test store (debug build): no real charges.")
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    products.forEach { product ->
+                        ProductCard(
+                            product = product,
+                            isSelected = selected?.id == product.id,
+                            onClick = { selected = product }
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+                billing.mode == BillingMode.UNAVAILABLE -> {
+                    UnavailableNotice(
+                        "Subscriptions aren't available in this build. " +
+                            "You can still use ChiefMunch with your own API key."
                     )
-                    Spacer(Modifier.height(10.dp))
+                }
+                error != null -> {
+                    UnavailableNotice("Couldn't load subscription options. $error")
+                }
+                else -> {
+                    CircularProgressIndicator(color = AppColors.Calorie)
                 }
             }
 
             Spacer(Modifier.height(20.dp))
 
-            // Feature list
+            // Feature list. Numbers come from EntitlementGate so the paywall
+            // can't drift out of sync with what the app actually enforces.
             listOf(
-                "30 AI food photo scans per day",
-                "20 voice transcriptions per day",
-                "20 Coach messages per day",
-                "Health Connect & HealthKit sync",
-                "Home-screen widgets",
-                "Switch back to BYOK anytime"
+                // Only what Plus actually adds. Health Connect, widgets and the
+                // rest of the app are free for everyone, so they aren't listed.
+                "${EntitlementGate.PLUS_SCANS_PER_DAY} AI food scans per day (free: ${EntitlementGate.FREE_SCANS_PER_DAY})",
+                "${EntitlementGate.PLUS_COACH_PER_DAY} Coach messages per day (free: ${EntitlementGate.FREE_COACH_PER_DAY})",
+                "Gemini 2.5 Flash first for photo analysis and Coach",
+                "No API key or AI account needed"
             ).forEach { FeatureRow(it) }
 
             Spacer(Modifier.height(24.dp))
 
-            // Error
-            if (error != null) {
+            // Error (shown alongside products; the empty-state above covers the rest)
+            if (error != null && products.isNotEmpty()) {
                 Text(
                     text = error!!,
                     color = MaterialTheme.colorScheme.error,
@@ -161,9 +273,10 @@ fun PaywallScreen(
             // Subscribe button
             Button(
                 onClick = {
-                    selected?.let { billingViewModel.purchase(it) }
+                    val act = activity ?: return@Button
+                    selected?.let { billing.purchase(act, it) }
                 },
-                enabled = selected != null && !isPurchasing,
+                enabled = selected != null && !isPurchasing && activity != null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp),
@@ -178,7 +291,11 @@ fun PaywallScreen(
                     )
                 } else {
                     Text(
-                        text = selected?.let { "Subscribe · ${it.displayPrice}" } ?: "Subscribe",
+                        text = when {
+                            selected?.offerTerms != null -> "Start free trial"
+                            selected != null -> "Subscribe · ${selected!!.displayPrice}"
+                            else -> "Subscribe"
+                        },
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp,
                         color = Color.White
@@ -189,7 +306,7 @@ fun PaywallScreen(
             Spacer(Modifier.height(12.dp))
 
             // Restore purchases
-            TextButton(onClick = { billingViewModel.restorePurchases() }) {
+            TextButton(onClick = { billing.restorePurchases() }) {
                 Text(
                     text = "Restore Purchases",
                     style = MaterialTheme.typography.bodySmall,
@@ -197,16 +314,70 @@ fun PaywallScreen(
                 )
             }
 
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(16.dp))
 
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Spacer(Modifier.height(16.dp))
+
+            // ── The escape hatch ──────────────────────────────────────────
             Text(
-                text = "Subscription auto-renews. Cancel anytime in your Store account.",
+                text = "Don't want to subscribe?",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Add your own AI provider key and ChiefMunch is free and " +
+                    "unlimited — forever. You pay the provider directly, we take nothing.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onUseOwnKey,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text("Use my own API key", fontWeight = FontWeight.SemiBold)
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // Store policies require the price, billing period and any trial
+            // terms to be stated clearly next to the purchase button.
+            Text(
+                text = listOfNotNull(
+                    selected?.let { it.offerTerms ?: "${it.detail}." },
+                    "Renews automatically until cancelled. Cancel anytime in Google Play " +
+                        "subscriptions, at least 24 hours before renewal to avoid the next charge."
+                ).joinToString(" "),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
         }
     }
+}
+
+/** Walks the ContextWrapper chain to find the hosting Activity. */
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+@Composable
+private fun UnavailableNotice(message: String) {
+    Text(
+        text = message,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.padding(horizontal = 8.dp)
+    )
 }
 
 @Composable
@@ -256,7 +427,7 @@ private fun ProductCard(
                 }
             }
             Text(
-                product.detail,
+                product.offerTerms ?: product.detail,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

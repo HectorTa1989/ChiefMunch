@@ -49,10 +49,10 @@ class CalorieWidgetReceiver : GlanceAppWidgetReceiver() {
 
 @Composable
 private fun CalorieContent(snapshot: WidgetSnapshot) {
-    val bg    = ColorProvider(android.graphics.Color.parseColor("#0C0C0F"))
-    val cyan  = ColorProvider(android.graphics.Color.parseColor("#00D4D4"))
-    val white = ColorProvider(android.graphics.Color.parseColor("#FAFAFA"))
-    val muted = ColorProvider(android.graphics.Color.parseColor("#A1A1AA"))
+    val bg    = ColorProvider(androidx.compose.ui.graphics.Color(0xFF0C0C0F))
+    val cyan  = ColorProvider(androidx.compose.ui.graphics.Color(0xFF00D4D4))
+    val white = ColorProvider(androidx.compose.ui.graphics.Color(0xFFFAFAFA))
+    val muted = ColorProvider(androidx.compose.ui.graphics.Color(0xFFA1A1AA))
 
     val pct = if (snapshot.calorieGoal > 0)
         (snapshot.caloriesToday.toFloat() / snapshot.calorieGoal).coerceIn(0f, 1f)
@@ -62,7 +62,7 @@ private fun CalorieContent(snapshot: WidgetSnapshot) {
         modifier = GlanceModifier
             .fillMaxSize()
             .background(bg)
-            .cornerRadius(16)
+            .cornerRadius(16.dp)
             .clickable(actionStartActivity<MainActivity>())
             .padding(14.dp),
         verticalAlignment = Alignment.Vertical.Top
@@ -81,7 +81,7 @@ private fun CalorieContent(snapshot: WidgetSnapshot) {
         // Progress bar approximation with Box
         Box(
             modifier = GlanceModifier.fillMaxWidth().height(6.dp).background(
-                ColorProvider(android.graphics.Color.parseColor("#1A1A1F"))
+                ColorProvider(androidx.compose.ui.graphics.Color(0xFF1A1A1F))
             ).cornerRadius(100.dp)
         ) {
             Box(
@@ -125,9 +125,9 @@ class ProteinWidgetReceiver : GlanceAppWidgetReceiver() {
 
 @Composable
 private fun ProteinContent(snapshot: WidgetSnapshot) {
-    val bg    = ColorProvider(android.graphics.Color.parseColor("#0C0C0F"))
-    val cyan  = ColorProvider(android.graphics.Color.parseColor("#00D4D4"))
-    val muted = ColorProvider(android.graphics.Color.parseColor("#A1A1AA"))
+    val bg    = ColorProvider(androidx.compose.ui.graphics.Color(0xFF0C0C0F))
+    val cyan  = ColorProvider(androidx.compose.ui.graphics.Color(0xFF00D4D4))
+    val muted = ColorProvider(androidx.compose.ui.graphics.Color(0xFFA1A1AA))
 
     val prot = snapshot.proteinToday.toInt()
     val pct  = if (snapshot.proteinGoal > 0)
@@ -137,7 +137,7 @@ private fun ProteinContent(snapshot: WidgetSnapshot) {
         modifier = GlanceModifier
             .fillMaxSize()
             .background(bg)
-            .cornerRadius(16)
+            .cornerRadius(16.dp)
             .clickable(actionStartActivity<MainActivity>())
             .padding(14.dp),
         verticalAlignment = Alignment.Vertical.Top
@@ -155,7 +155,7 @@ private fun ProteinContent(snapshot: WidgetSnapshot) {
         Spacer(GlanceModifier.height(8.dp))
         Box(
             modifier = GlanceModifier.fillMaxWidth().height(6.dp).background(
-                ColorProvider(android.graphics.Color.parseColor("#1A1A1F"))
+                ColorProvider(androidx.compose.ui.graphics.Color(0xFF1A1A1F))
             ).cornerRadius(100.dp)
         ) {
             Box(

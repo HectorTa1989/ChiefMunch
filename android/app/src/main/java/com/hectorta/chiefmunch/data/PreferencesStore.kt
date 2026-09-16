@@ -15,6 +15,9 @@ import kotlinx.serialization.json.Json
 
 val Context.chiefMunchDataStore by preferencesDataStore(name = "chiefmunch_prefs")
 
+/** Today's AI request counts, used by the free-tier daily quota. */
+data class AiUsage(val scans: Int, val coach: Int)
+
 /**
  * Single DataStore wrapper for all ChiefMunch user state.
  * Ported from fud-ai PreferencesStore (MIT). Logic unchanged — only package names updated.
@@ -230,6 +233,38 @@ class PreferencesStore(private val context: Context) {
         ds.edit { it[Keys.SYNC_QUEUE] = json.encodeToString(ListSerializer(SyncQueueItem.serializer()), items) }
     }
 
+    // ── AI usage quota ───────────────────────────────────────────────────
+    // Counters are stamped with the local date they belong to and roll over
+    // implicitly: a stamp older than [today] reads as zero. That avoids
+    // needing a scheduled midnight reset.
+
+    /** Today's usage, or zeroes when the stored counters belong to an earlier day. */
+    suspend fun aiUsageToday(today: String): AiUsage {
+        val p = ds.data.first()
+        if (p[Keys.AI_USAGE_DATE] != today) return AiUsage(0, 0)
+        return AiUsage(p[Keys.AI_SCANS_USED] ?: 0, p[Keys.AI_COACH_USED] ?: 0)
+    }
+
+    /**
+     * Roll the counters over to [today] if needed, add [scans]/[coach], and
+     * return the post-increment usage. The whole read-modify-write happens
+     * inside a single DataStore transaction so concurrent requests can't
+     * both read the same pre-increment value.
+     */
+    suspend fun recordAiUsage(today: String, scans: Int = 0, coach: Int = 0): AiUsage {
+        var result = AiUsage(0, 0)
+        ds.edit { p ->
+            val sameDay = p[Keys.AI_USAGE_DATE] == today
+            val newScans = (if (sameDay) p[Keys.AI_SCANS_USED] ?: 0 else 0) + scans
+            val newCoach = (if (sameDay) p[Keys.AI_COACH_USED] ?: 0 else 0) + coach
+            p[Keys.AI_USAGE_DATE]  = today
+            p[Keys.AI_SCANS_USED]  = newScans
+            p[Keys.AI_COACH_USED]  = newCoach
+            result = AiUsage(newScans, newCoach)
+        }
+        return result
+    }
+
     // ── Wipe ─────────────────────────────────────────────────────────────────
     suspend fun clearAll() { ds.edit { it.clear() } }
 
@@ -274,5 +309,8 @@ class PreferencesStore(private val context: Context) {
         val CUSTOM_FOODS                  = stringPreferencesKey("customFoods")
         val EXERCISE_LOGS                 = stringPreferencesKey("exerciseLogs")
         val SYNC_QUEUE                    = stringPreferencesKey("syncQueue")
+        val AI_USAGE_DATE                 = stringPreferencesKey("aiUsageDate")
+        val AI_SCANS_USED                 = intPreferencesKey("aiScansUsedToday")
+        val AI_COACH_USED                 = intPreferencesKey("aiCoachUsedToday")
     }
 }

@@ -40,6 +40,11 @@ android {
         val rcKey = localProps.getProperty("revenueCatGoogleKey") ?: ""
         buildConfigField("String", "REVENUECAT_GOOGLE_KEY", "\"$rcKey\"")
         resValue("string", "revenuecat_google_key", rcKey)
+
+        // Public support address shown under About → Send feedback. Optional:
+        // the row is hidden when blank, so nothing placeholder-looking ships.
+        val supportEmail = localProps.getProperty("supportEmail") ?: ""
+        buildConfigField("String", "SUPPORT_EMAIL", "\"$supportEmail\"")
     }
 
     signingConfigs {
@@ -135,8 +140,10 @@ dependencies {
     implementation(libs.play.app.update)
 
     // RevenueCat
-    implementation("com.revenuecat.purchases:purchases:8.7.0")
-    implementation("com.revenuecat.purchases:purchases-ui:8.7.0")
+    // 10.x ships Play Billing Library 8. Google rejects new apps and updates built
+    // against Billing Library 7 (which RevenueCat 8.x used) after Aug 31, 2026.
+    implementation("com.revenuecat.purchases:purchases:10.21.1")
+    implementation("com.revenuecat.purchases:purchases-ui:10.21.1")
 
     // Tests
     testImplementation(libs.junit)

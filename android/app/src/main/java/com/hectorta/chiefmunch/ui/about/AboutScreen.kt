@@ -46,7 +46,7 @@ fun AboutScreen(container: AppContainer) {
         Text("ChiefMunch", style = MaterialTheme.typography.headlineMedium.copy(
             fontWeight = FontWeight.ExtraBold, color = TextPrimary
         ))
-        Text("v1.0.0", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+        Text("v${com.hectorta.chiefmunch.BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
 
         Spacer(Modifier.height(32.dp))
 
@@ -55,10 +55,49 @@ fun AboutScreen(container: AppContainer) {
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            AboutRow(icon = Icons.Outlined.Code,       label = "Source Code",      subtitle = "github.com/HectorTa1989/chiefmunch")
-            AboutRow(icon = Icons.Outlined.PrivacyTip, label = "Privacy Policy",   subtitle = "No data collected or sold")
-            AboutRow(icon = Icons.Outlined.Feedback,   label = "Send Feedback",    subtitle = "Open a GitHub issue")
-            AboutRow(icon = Icons.Outlined.Star,       label = "Rate on Play Store", subtitle = "Help others discover ChiefMunch")
+            AboutRow(
+                icon = Icons.Outlined.PrivacyTip,
+                label = "Privacy Policy",
+                subtitle = "What leaves your device, and what doesn't",
+                onClick = {
+                    context.startActivity(
+                        android.content.Intent(
+                            context,
+                            com.hectorta.chiefmunch.ui.privacy.PrivacyPolicyActivity::class.java
+                        )
+                    )
+                }
+            )
+            AboutRow(
+                icon = Icons.Outlined.Gavel,
+                label = "Terms of Use",
+                subtitle = "Subscriptions, AI estimates and your responsibilities",
+                onClick = {
+                    openUrl(context, com.hectorta.chiefmunch.ui.privacy.PrivacyPolicyActivity.TERMS_URL)
+                }
+            )
+            // Hidden until a support address is configured, so no dead row ships.
+            if (com.hectorta.chiefmunch.BuildConfig.SUPPORT_EMAIL.isNotBlank()) {
+                AboutRow(
+                    icon = Icons.Outlined.Feedback,
+                    label = "Send Feedback",
+                    subtitle = com.hectorta.chiefmunch.BuildConfig.SUPPORT_EMAIL,
+                    onClick = {
+                        openUrl(context, "mailto:${com.hectorta.chiefmunch.BuildConfig.SUPPORT_EMAIL}?subject=ChiefMunch%20feedback")
+                    }
+                )
+            }
+            AboutRow(
+                icon = Icons.Outlined.Star,
+                label = "Rate on Google Play",
+                subtitle = "Help others discover ChiefMunch",
+                onClick = {
+                    val id = context.packageName
+                    if (!openUrl(context, "market://details?id=$id")) {
+                        openUrl(context, "https://play.google.com/store/apps/details?id=$id")
+                    }
+                }
+            )
         }
 
         Spacer(Modifier.height(24.dp))
@@ -87,13 +126,19 @@ fun AboutScreen(container: AppContainer) {
 }
 
 @Composable
-private fun AboutRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, subtitle: String) {
+private fun AboutRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    subtitle: String,
+    onClick: (() -> Unit)? = null
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(BgSurface)
             .border(1.dp, BgOverlay, RoundedCornerShape(12.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -104,4 +149,15 @@ private fun AboutRow(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = TextMuted)
         }
     }
+}
+
+/** Opens [url] in whatever app handles it. Returns false when nothing can. */
+private fun openUrl(context: android.content.Context, url: String): Boolean = try {
+    context.startActivity(
+        android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    )
+    true
+} catch (e: android.content.ActivityNotFoundException) {
+    false
 }

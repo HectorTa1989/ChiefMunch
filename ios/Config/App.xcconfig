@@ -1,0 +1,9 @@
+// Shared build settings for the ChiefMunch app target.
+//
+// Values that must not be committed come from Secrets.xcconfig (optional, so a
+// fresh checkout and CI still build). CI overrides them on the command line.
+
+REVENUECAT_APPLE_API_KEY =
+DEVELOPMENT_TEAM =
+
+#include? "Secrets.xcconfig"
