@@ -138,7 +138,7 @@ Subscription group **ChiefMunch Plus**, products (**exact** IDs, already used by
 Each needs a display name, description and review screenshot. Then RevenueCat → App Store app → upload the **In-App Purchase Key** (.p8) so RevenueCat can validate StoreKit 2 transactions.
 
 ### 4.4 CI signing and TestFlight
-Create an App Store Connect API key (Users and Access → Integrations → App Store Connect API, role **App Manager**). Add GitHub repository secrets:
+Create an App Store Connect API key (Users and Access → Integrations → App Store Connect API, role **Admin** (automatic signing must create a distribution certificate, which lower roles cannot)). Add GitHub repository secrets:
 
 | Secret | Value |
 |---|---|
