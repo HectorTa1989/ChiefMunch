@@ -878,7 +878,7 @@ import PhotosUI
 struct GalleryPhotoAnalysisSheet: View {
     @Environment(FoodStore.self) private var foodStore
     @Environment(StoreManager.self) private var storeManager
-    let onResult: ([FoodAnalysisResult], UIImage) -> Void
+    let onResult: ([FoodAnalysis], UIImage) -> Void
     let onDismiss: () -> Void
 
     @State private var selectedItem: PhotosPickerItem? = nil
@@ -939,8 +939,7 @@ struct GalleryPhotoAnalysisSheet: View {
                             isAnalyzing = false
                             return
                         }
-                        let service = FoodAnalysisService()
-                        let results = try await service.analyzeImage(image, mealType: .currentMeal)
+                        let results = try await GeminiService.analyzeFood(image: image)
                         isAnalyzing = false
                         onResult(results, image)
                     } catch {
