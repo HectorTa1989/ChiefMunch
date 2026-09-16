@@ -53,6 +53,9 @@ struct ContentView: View {
 
     @State private var selectedTab: Tab = .home
     @State private var showQuotaPaywall = false
+    /// Global y of the tab bar's top edge and of the screens' bottom edge.
+    @State private var tabBarTop: CGFloat = 0
+    @State private var contentBottom: CGFloat = 0
     @AppStorage(AppThemeColor.storageKey) private var themeColorRaw = AppThemeColor.defaultColor.rawValue
 
     var body: some View {
@@ -95,10 +98,15 @@ struct ContentView: View {
                     .tag(Tab.about)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            .ignoresSafeArea(edges: .bottom)
+            // Container only: screens still move up for the keyboard.
+            .ignoresSafeArea(.container, edges: .bottom)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { contentBottom = $0 }
+            .environment(\.bottomBarInset, max(0, contentBottom - tabBarTop))
 
-            // Custom bottom nav bar
+            // Custom bottom nav bar. It floats over the screens, so they get its
+            // height (including the home-indicator area) to keep content clear.
             ChiefMunchTabBar(selectedTab: $selectedTab)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { tabBarTop = $0 }
         }
         .background(bgBase.ignoresSafeArea())
         // Any AI request refused for quota lands here, so call sites don't each
@@ -116,6 +124,19 @@ struct ContentView: View {
 // MARK: - Custom Tab Bar
 // #09090b bg · cyan active · muted inactive · border top
 // ─────────────────────────────────────────────────────────────
+
+/// Height of the floating tab bar plus the home-indicator area. Screens with
+/// controls pinned to the bottom (the Coach input) pad by this much.
+private struct BottomBarInsetKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    var bottomBarInset: CGFloat {
+        get { self[BottomBarInsetKey.self] }
+        set { self[BottomBarInsetKey.self] = newValue }
+    }
+}
 
 struct ChiefMunchTabBar: View {
     @Binding var selectedTab: Tab
@@ -141,7 +162,7 @@ struct ChiefMunchTabBar: View {
             }
         }
         .padding(.horizontal, 4)
-        .padding(.bottom, 20)         // safe area inset
+        .padding(.bottom, 4)
         .background(
             bgBase
                 .overlay(
@@ -150,6 +171,8 @@ struct ChiefMunchTabBar: View {
                         .frame(height: 0.5),
                     alignment: .top
                 )
+                // Cover the home-indicator strip too, so content doesn't show below the bar.
+                .ignoresSafeArea(.container, edges: .bottom)
         )
     }
 }

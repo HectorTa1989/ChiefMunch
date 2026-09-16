@@ -18,6 +18,7 @@ struct ChatView: View {
     @State private var inputText = ""
     @State private var isTyping  = false
     @FocusState private var inputFocused: Bool
+    @Environment(\.bottomBarInset) private var bottomBarInset
 
     var body: some View {
         NavigationStack {
@@ -98,6 +99,9 @@ struct ChatView: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
+                    // The tab bar floats over this screen; while typing, the
+                    // keyboard covers it instead, so no extra room is needed.
+                    .padding(.bottom, inputFocused ? 0 : bottomBarInset)
                     .background(bgSurface)
                 }
             }

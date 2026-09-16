@@ -43,6 +43,30 @@ final class SmokeTests: XCTestCase {
         save(app, "02-promise")
     }
 
+    /// The floating tab bar used to cover the Coach input, so nobody could type.
+    func testCoachInputIsReachable() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-hasCompletedOnboarding", "YES"]
+        app.launch()
+
+        let coachTab = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Coach'")).firstMatch
+        XCTAssertTrue(coachTab.waitForExistence(timeout: 30), "Tab bar did not appear")
+        coachTab.tap()
+
+        let placeholder = NSPredicate(format: "placeholderValue == 'Type your message...'")
+        let field = app.textFields.matching(placeholder).firstMatch.exists
+            ? app.textFields.matching(placeholder).firstMatch
+            : app.textViews.matching(placeholder).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "Coach input missing")
+        XCTAssertTrue(field.isHittable, "Coach input is covered")
+        save(app, "06-coach-input")
+
+        field.tap()
+        field.typeText("hello")
+        XCTAssertTrue(field.isHittable, "Coach input is hidden behind the keyboard")
+        save(app, "07-coach-typing")
+    }
+
     /// Onboarded user: Settings shows the plan row and it opens the paywall.
     func testSettingsOpensPaywall() {
         let app = XCUIApplication()
