@@ -107,6 +107,9 @@ struct ContentView: View {
             // Custom bottom nav bar. It floats over the screens, so they get its
             // height (including the home-indicator area) to keep content clear.
             ChiefMunchTabBar(selectedTab: $selectedTab)
+                // Stay put under the keyboard instead of riding up on top of it,
+                // where it would cover the Coach input.
+                .ignoresSafeArea(.keyboard, edges: .bottom)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { tabBarTop = $0 }
         }
         .background(bgBase.ignoresSafeArea())
