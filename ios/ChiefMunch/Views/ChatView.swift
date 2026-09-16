@@ -75,6 +75,7 @@ struct ChatView: View {
                             .foregroundColor(textPrimary)
                             .tint(cyanAccent)
                             .focused($inputFocused)
+                            .accessibilityIdentifier("coachInput")
 
                         // Send
                         Button {

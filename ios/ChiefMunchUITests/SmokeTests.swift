@@ -53,10 +53,8 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(coachTab.waitForExistence(timeout: 30), "Tab bar did not appear")
         coachTab.tap()
 
-        let placeholder = NSPredicate(format: "placeholderValue == 'Type your message...'")
-        let field = app.textFields.matching(placeholder).firstMatch.exists
-            ? app.textFields.matching(placeholder).firstMatch
-            : app.textViews.matching(placeholder).firstMatch
+        // By identifier: the placeholder disappears once text is typed.
+        let field = app.descendants(matching: .any).matching(identifier: "coachInput").firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10), "Coach input missing")
         XCTAssertTrue(field.isHittable, "Coach input is covered")
         save(app, "06-coach-input")
