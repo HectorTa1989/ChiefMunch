@@ -186,7 +186,7 @@ struct ReviewAndLogFoodView: View {
     @State private var selectedMeal: MealType
 
     @State private var editingItemId: UUID? = nil
-    
+
     // For Location Refinement
     @State private var isRefining = false
     @State private var refinementError: String? = nil
@@ -196,11 +196,11 @@ struct ReviewAndLogFoodView: View {
         self.resultGroup = resultGroup
         self.mealType = mealType
         self.onLog = onLog
-        
+
         let ids = resultGroup.items.map { $0.id }
         self._checkedItems = State(initialValue: Set(ids))
         self._currentItems = State(initialValue: resultGroup.items)
-        
+
         var qMap: [UUID: Double] = [:]
         var eMap: [UUID: FoodAnalysis] = [:]
         for item in resultGroup.items {
@@ -325,15 +325,15 @@ struct ReviewAndLogFoodView: View {
                         VStack(spacing: 16) {
                             // Hero calories
                             BoxHeroView(calories: totalCalories, image: resultGroup.capturedImage)
-                            
+
                             // Macro progress bars
                             MacroSummaryBarRow(protein: totalProtein, carbs: totalCarbs, fat: totalFat)
-                            
+
                             // AR Portion Calibration
                             if let w = resultGroup.widthCm, let h = resultGroup.heightCm {
                                 ARCalibrationCard(widthCm: w, heightCm: h)
                             }
-                            
+
                             // Location refinement card
                             LocationRefinementRow(
                                 isRefining: isRefining,
@@ -341,23 +341,23 @@ struct ReviewAndLogFoodView: View {
                                 refinementError: refinementError,
                                 onRefine: refineWithLocation
                             )
-                            
+
                             // Secondary nutrients chips
                             SecondaryNutrientsRow(sugar: totalSugar, fiber: totalFiber, sodium: totalSodium)
-                            
+
                             // Detected items checklist
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("Detected Items")
                                     .font(.system(size: 14, weight: .bold))
                                     .foregroundColor(textSecondary)
                                     .padding(.horizontal, 4)
-                                
+
                                 ForEach(currentItems) { item in
                                     let id = item.id
                                     let isChecked = checkedItems.contains(id)
                                     let baseItem = editedItems[id] ?? item
                                     let q = quantityMap[id] ?? 1.0
-                                    
+
                                     FoodItemCard(
                                         item: baseItem,
                                         quantity: q,
@@ -379,15 +379,15 @@ struct ReviewAndLogFoodView: View {
                                 }
                             }
                             .padding(.horizontal, 16)
-                            
+
                             // Meal Type picker
                             MealTypeCard(selectedMeal: $selectedMeal)
-                            
+
                             Spacer().frame(height: 140)
                         }
                     }
                 }
-                
+
                 // Sticky bottom CTA buttons
                 VStack {
                     Spacer()
@@ -427,7 +427,7 @@ struct ReviewAndLogFoodView: View {
             let id = item.id
             let q = quantityMap[id] ?? 1.0
             let base = editedItems[id] ?? item
-            
+
             return FoodEntry(
                 name:              base.name,
                 calories:          Int(Double(base.calories) * q),
@@ -451,7 +451,7 @@ struct ReviewAndLogFoodView: View {
     private func refineWithLocation() {
         isRefining = true
         refinementError = nil
-        
+
         Task {
             let restaurant = await LocationContextService.shared.findNearbyPOI()
             guard let restaurant = restaurant else {
@@ -461,34 +461,34 @@ struct ReviewAndLogFoodView: View {
                 }
                 return
             }
-            
+
             await MainActor.run {
                 self.detectedRestaurant = restaurant
             }
-            
+
             do {
                 let image = resultGroup.capturedImage ?? UIImage()
                 let refinedList = try await GeminiService.analyzeImageWithContext(image: image, restaurantName: restaurant)
-                
+
                 await MainActor.run {
                     var newQMap: [UUID: Double] = [:]
                     var newEMap: [UUID: FoodAnalysis] = [:]
                     var newChecked = Set<UUID>()
                     var finalRefined: [FoodAnalysis] = []
-                    
+
                     // Re-construct state with new returned items
                     for item in refinedList {
                         var itemCopy = item
                         itemCopy.capturedImage = resultGroup.capturedImage
                         itemCopy.widthCm = resultGroup.widthCm
                         itemCopy.heightCm = resultGroup.heightCm
-                        
+
                         finalRefined.append(itemCopy)
                         newQMap[itemCopy.id] = 1.0
                         newEMap[itemCopy.id] = itemCopy
                         newChecked.insert(itemCopy.id)
                     }
-                    
+
                     self.quantityMap = newQMap
                     self.editedItems = newEMap
                     self.checkedItems = newChecked
@@ -512,7 +512,7 @@ struct ReviewAndLogFoodView: View {
 struct BoxHeroView: View {
     let calories: Int
     let image: UIImage?
-    
+
     var body: some View {
         VStack(spacing: 8) {
             if let img = image {
@@ -528,11 +528,11 @@ struct BoxHeroView: View {
                     .font(.system(size: 64))
                     .padding(.top, 16)
             }
-            
+
             Text("\(calories)")
                 .font(.system(size: 64, weight: .black))
                 .foregroundColor(cyanAccent)
-            
+
             Text("TOTAL CALORIES")
                 .font(.system(size: 12, weight: .bold))
                 .foregroundColor(textMuted)
@@ -547,18 +547,19 @@ struct MacroSummaryBarRow: View {
     let protein: Double
     let carbs: Double
     let fat: Double
-    
+
     private var macroTotal: Double {
-        (protein * 4 + carbs * 4 + fat * 9).max(1.0)
+        let kcal: Double = protein * 4 + carbs * 4 + fat * 9
+        return Swift.max(kcal, 1.0)
     }
-    
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Macronutrients Summary")
                 .font(.system(size: 13, weight: .bold))
                 .foregroundColor(cyanAccent)
                 .tracking(1)
-            
+
             VStack(spacing: 12) {
                 MacroResultProgressBar(label: "Protein", grams: protein, ratio: CGFloat(protein * 4 / macroTotal), color: Color(hex: 0x34D399))
                 MacroResultProgressBar(label: "Carbs",   grams: carbs,   ratio: CGFloat(carbs * 4 / macroTotal), color: Color(hex: 0x60A5FA))
@@ -578,7 +579,7 @@ struct MacroResultProgressBar: View {
     let grams: Double
     let ratio: CGFloat
     let color: Color
-    
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
@@ -607,17 +608,17 @@ struct MacroResultProgressBar: View {
 struct ARCalibrationCard: View {
     let widthCm: Double
     let heightCm: Double
-    
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("📏 AR Portion Calibration")
                 .font(.system(size: 13, weight: .bold))
                 .foregroundColor(cyanAccent)
-            
+
             Text(String(format: "Estimated size: %.1f cm × %.1f cm", widthCm, heightCm))
                 .font(.system(size: 15, weight: .bold))
                 .foregroundColor(textPrimary)
-            
+
             Text("Portion volume and calorie density calibrated using reference object scaling.")
                 .font(.system(size: 11))
                 .foregroundColor(textMuted)
@@ -636,7 +637,7 @@ struct LocationRefinementRow: View {
     let detectedRestaurant: String?
     let refinementError: String?
     let onRefine: () -> Void
-    
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -648,7 +649,7 @@ struct LocationRefinementRow: View {
                     ProgressView().tint(cyanAccent)
                 }
             }
-            
+
             if isRefining {
                 Text("Analyzing menu & refining estimates...")
                     .font(.system(size: 13))
@@ -669,7 +670,7 @@ struct LocationRefinementRow: View {
                     .cornerRadius(10)
                 }
                 .buttonStyle(.plain)
-                
+
                 if let err = refinementError {
                     Text(err)
                         .font(.system(size: 12))
@@ -694,7 +695,7 @@ struct SecondaryNutrientsRow: View {
     let sugar: Double?
     let fiber: Double?
     let sodium: Double?
-    
+
     var body: some View {
         let hasData = sugar != nil || fiber != nil || sodium != nil
         if hasData {
@@ -702,7 +703,7 @@ struct SecondaryNutrientsRow: View {
                 Text("More Details Summary")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundColor(cyanAccent)
-                
+
                 HStack(spacing: 8) {
                     if let s = sugar {
                         NutrientChipView(label: "Sugar", value: String(format: "%.1f g", s))
@@ -728,7 +729,7 @@ struct SecondaryNutrientsRow: View {
 struct NutrientChipView: View {
     let label: String
     let value: String
-    
+
     var body: some View {
         VStack(spacing: 2) {
             Text(label)
@@ -752,15 +753,15 @@ struct FoodItemCard: View {
     let onCheckChange: (Bool) -> Void
     let onStepperChange: (Double) -> Void
     let onEdit: () -> Void
-    
+
     var body: some View {
         VStack(spacing: 12) {
             RowView()
-            
+
             if isChecked {
                 HStack {
                     Spacer().frame(width: 44)
-                    
+
                     HStack(spacing: 12) {
                         Button {
                             if quantity > 0.5 {
@@ -771,11 +772,11 @@ struct FoodItemCard: View {
                                 .font(.system(size: 20))
                                 .foregroundColor(cyanAccent)
                         }
-                        
+
                         Text(String(format: "%.1fx", quantity))
                             .font(.system(size: 14, weight: .bold))
                             .foregroundColor(textPrimary)
-                        
+
                         Button {
                             onStepperChange(quantity + 0.5)
                         } label: {
@@ -784,9 +785,9 @@ struct FoodItemCard: View {
                                 .foregroundColor(cyanAccent)
                         }
                     }
-                    
+
                     Spacer()
-                    
+
                     Button(action: onEdit) {
                         Text("Edit Details")
                             .font(.system(size: 13, weight: .bold))
@@ -801,7 +802,7 @@ struct FoodItemCard: View {
         .cornerRadius(16)
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(bgOverlay))
     }
-    
+
     @ViewBuilder
     private func RowView() -> some View {
         HStack(alignment: .center, spacing: 10) {
@@ -813,25 +814,25 @@ struct FoodItemCard: View {
                     .foregroundColor(isChecked ? cyanAccent : textMuted)
             }
             .buttonStyle(.plain)
-            
+
             Text(item.emoji ?? "🍽️")
                 .font(.system(size: 28))
-            
+
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.name)
                     .font(.system(size: 15, weight: .bold))
                     .foregroundColor(textPrimary)
-                
+
                 Text(String(format: "P: %.0fg · C: %.0fg · F: %.0fg", item.protein * quantity, item.carbs * quantity, item.fat * quantity))
                     .font(.system(size: 11))
                     .foregroundColor(textMuted)
-                
+
                 if let grams = item.servingSizeGrams {
                     Text(String(format: "~%.0f g portion", grams * quantity))
                         .font(.system(size: 11))
                         .foregroundColor(cyanAccent)
                 }
-                
+
                 if let conf = item.confidence {
                     let badge: (String, Color) = {
                         if conf >= 0.85 { return ("High Confidence 🟢", Color(hex: 0x34D399)) }
@@ -844,9 +845,9 @@ struct FoodItemCard: View {
                         .padding(.top, 2)
                 }
             }
-            
+
             Spacer()
-            
+
             Text(String(format: "%.0f kcal", Double(item.calories) * quantity))
                 .font(.system(size: 16, weight: .bold))
                 .foregroundColor(cyanAccent)
@@ -856,13 +857,13 @@ struct FoodItemCard: View {
 
 struct MealTypeCard: View {
     @Binding var selectedMeal: MealType
-    
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Add to Meal")
                 .font(.system(size: 13, weight: .bold))
                 .foregroundColor(cyanAccent)
-            
+
             HStack(spacing: 6) {
                 ForEach(MealType.allCases) { meal in
                     let active = meal == selectedMeal
@@ -894,7 +895,7 @@ struct StickyBottomCTA: View {
     let totalCalories: Int
     let onLog: () -> Void
     let onRetake: () -> Void
-    
+
     var body: some View {
         VStack(spacing: 8) {
             Button(action: onLog) {
@@ -909,7 +910,7 @@ struct StickyBottomCTA: View {
                     .shadow(color: (checkedCount > 0 ? cyanGlow : Color.clear).opacity(0.3), radius: 6)
             }
             .disabled(checkedCount == 0)
-            
+
             Button(action: onRetake) {
                 Text("Retake Photo")
                     .font(.system(size: 14, weight: .semibold))
@@ -938,32 +939,32 @@ struct EditFoodItemSheet: View {
     let item: FoodAnalysis
     let onSave: (FoodAnalysis) -> Void
     let onDismiss: () -> Void
-    
+
     @State private var name: String
     @State private var calories: String
     @State private var protein: String
     @State private var carbs: String
     @State private var fat: String
-    
+
     init(item: FoodAnalysis, onSave: @escaping (FoodAnalysis) -> Void, onDismiss: @escaping () -> Void) {
         self.item = item
         self.onSave = onSave
         self.onDismiss = onDismiss
-        
+
         self._name = State(initialValue: item.name)
         self._calories = State(initialValue: "\(item.calories)")
         self._protein = State(initialValue: "\(item.protein)")
         self._carbs = State(initialValue: "\(item.carbs)")
         self._fat = State(initialValue: "\(item.fat)")
     }
-    
+
     var body: some View {
         VStack(spacing: 20) {
             Text("Edit Item")
                 .font(.system(size: 18, weight: .bold))
                 .foregroundColor(textPrimary)
                 .padding(.top, 20)
-            
+
             VStack(spacing: 12) {
                 TextField("Name", text: $name)
                     .padding(10)
@@ -971,7 +972,7 @@ struct EditFoodItemSheet: View {
                     .cornerRadius(8)
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(bgOverlay))
                     .foregroundColor(textPrimary)
-                
+
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Calories").font(.system(size: 10)).foregroundColor(textSecondary)
@@ -983,7 +984,7 @@ struct EditFoodItemSheet: View {
                             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(bgOverlay))
                             .foregroundColor(textPrimary)
                     }
-                    
+
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Protein (g)").font(.system(size: 10)).foregroundColor(textSecondary)
                         TextField("Protein", text: $protein)
@@ -995,7 +996,7 @@ struct EditFoodItemSheet: View {
                             .foregroundColor(textPrimary)
                     }
                 }
-                
+
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Carbs (g)").font(.system(size: 10)).foregroundColor(textSecondary)
@@ -1007,7 +1008,7 @@ struct EditFoodItemSheet: View {
                             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(bgOverlay))
                             .foregroundColor(textPrimary)
                     }
-                    
+
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Fat (g)").font(.system(size: 10)).foregroundColor(textSecondary)
                         TextField("Fat", text: $fat)
@@ -1021,7 +1022,7 @@ struct EditFoodItemSheet: View {
                 }
             }
             .padding(.horizontal, 20)
-            
+
             HStack(spacing: 12) {
                 Button(action: onDismiss) {
                     Text("Cancel")
@@ -1034,7 +1035,7 @@ struct EditFoodItemSheet: View {
                         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(bgOverlay))
                 }
                 .buttonStyle(.plain)
-                
+
                 Button {
                     let finalItem = FoodAnalysis(
                         id: item.id,
@@ -1090,4 +1091,9 @@ private struct MacroCell: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 14)
     }
+}
+
+// Lets `.sheet(item:)` present the editor for an item keyed by its UUID.
+extension UUID: @retroactive Identifiable {
+    public var id: UUID { self }
 }

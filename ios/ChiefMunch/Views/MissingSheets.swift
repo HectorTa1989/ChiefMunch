@@ -302,7 +302,9 @@ struct ManualFoodEntrySheet: View {
         isAnalyzingText = true; errorMsg = nil
         Task {
             do {
-                let result = try await GeminiService.analyzeFood(text: text)
+                guard let result = try await GeminiService.analyzeFood(text: text).first else {
+                    throw AnalysisError.noContent
+                }
                 name     = result.name
                 calories = "\(result.calories)"
                 protein  = String(format: "%.0f", result.protein)
@@ -445,7 +447,7 @@ struct RecentsAndCustomFoodsSheet: View {
     private var recentEntries: [FoodEntry] {
         var seen = Set<String>()
         var unique: [FoodEntry] = []
-        let sorted = foodStore.logs.values.flatMap { $0 }.sorted { $0.timestamp > $1.timestamp }
+        let sorted = foodStore.entries.sorted { $0.timestamp > $1.timestamp }
         for entry in sorted {
             let key = "\(entry.name.lowercased())|\(entry.calories)"
             if !seen.contains(key) {

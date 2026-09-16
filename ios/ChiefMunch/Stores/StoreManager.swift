@@ -1,9 +1,14 @@
 // StoreManager.swift
 // ChiefMunch
 //
-// RevenueCat-backed subscription manager.
-// Falls back to native StoreKit when RevenueCat is unconfigured
-// (simulator dev builds, no key in Info.plist).
+// Subscription state for ChiefMunch Plus.
+//
+// Release builds: RevenueCat only. With no RevenueCat key in the build,
+// subscriptions are unavailable and the app runs on the free tier + BYOK.
+// Debug builds without a key fall back to StoreKit so the flow can be tried
+// in Xcode against Products.storekit.
+//
+// AI usage limits live in AIQuota (Services/AIAccess.swift), not here.
 
 import SwiftUI
 import StoreKit
@@ -31,12 +36,18 @@ enum RevenueCatConfig {
         #if DEBUG
         Purchases.logLevel = .debug
         #endif
+        // The install ID doubles as the RevenueCat app user ID so our AI proxy
+        // can verify Plus for the same ID the app sends it.
         Purchases.configure(withAPIKey: apiKey, appUserID: AIAccessSettings.installID)
         didConfigure = true
     }
 }
 
 // MARK: - Product model
+
+enum PlanPeriod: Int {
+    case yearly, monthly, weekly, other
+}
 
 struct PlusProduct: Identifiable {
     fileprivate enum Source {
@@ -45,10 +56,15 @@ struct PlusProduct: Identifiable {
     }
     let id: String
     let productId: String
+    let period: PlanPeriod
     let title: String
     let displayPrice: String
+    /// Price with its billing period, e.g. "$29.99 / year".
     let detail: String
     let badge: String?
+    /// Trial or intro-offer terms, e.g. "1-week free trial, then $29.99 / year".
+    /// App Review requires these to be stated before purchase.
+    let offerTerms: String?
     fileprivate let source: Source
 }
 
@@ -58,6 +74,12 @@ struct PlusProduct: Identifiable {
 @Observable
 class StoreManager {
 
+    enum Mode {
+        case revenueCat
+        case storeKitDebug
+        case unavailable
+    }
+
     // Product IDs — must match App Store Connect + RevenueCat dashboard
     static let weeklyID  = "chiefmunch.plus.weekly"
     static let monthlyID = "chiefmunch.plus.monthly"
@@ -65,106 +87,112 @@ class StoreManager {
 
     private static let allProductIDs: Set<String> = [weeklyID, monthlyID, yearlyID]
 
-    // MARK: - State
+    // MARK: State
 
     var products: [PlusProduct] = []
+    /// The current RevenueCat offering, used to show the dashboard-designed paywall.
+    var currentOffering: Offering?
     var isSubscribed = false {
         didSet { AIAccessSettings.setActivePlusEntitlement(isSubscribed) }
     }
-    var currentSubscriptionProductID: String?
-
-    // Scan / usage tracking (UserDefaults-backed)
-    var freeScansUsed: Int {
-        didSet { UserDefaults.standard.set(freeScansUsed, forKey: "freeScansUsed") }
-    }
-    var dailyScansUsed: Int {
-        didSet { UserDefaults.standard.set(dailyScansUsed, forKey: "dailyScansUsed") }
-    }
-    var lastScanDate: Date? {
-        didSet { UserDefaults.standard.set(lastScanDate, forKey: "lastScanDate") }
-    }
+    var activePlanTitle: String?
 
     var hasCheckedEntitlements = false
     var isPurchasing = false
     var purchaseError: String?
 
-    private var transactionListener: Task<Void, Never>?
+    let mode: Mode
 
-    // MARK: - Computed
+    private var updatesTask: Task<Void, Never>?
 
-    var canScan: Bool {
-        if AIProviderSettings.isUserAPIKey {
-            return true
-        }
-        if isSubscribed {
-            resetDailyCounterIfNeeded()
-            return dailyScansUsed < AIAccessSettings.paidFoodDailyRequestLimit
-        }
-        return freeScansUsed < 4
-    }
-
-    var canUseApp: Bool {
-        if AIProviderSettings.isUserAPIKey {
-            return true
-        }
-        return isSubscribed || freeScansUsed < 4
-    }
-
-    var remainingScans: Int {
-        if AIProviderSettings.isUserAPIKey {
-            return 999
-        }
-        if isSubscribed {
-            resetDailyCounterIfNeeded()
-            return max(0, AIAccessSettings.paidFoodDailyRequestLimit - dailyScansUsed)
-        }
-        return max(0, 3 - freeScansUsed)
-    }
-
-    var yearlyProduct:  PlusProduct? { products.first { $0.productId == Self.yearlyID  } }
-    var monthlyProduct: PlusProduct? { products.first { $0.productId == Self.monthlyID } }
-    var weeklyProduct:  PlusProduct? { products.first { $0.productId == Self.weeklyID  } }
-
-    // MARK: - Init
+    // MARK: Init
 
     init() {
-        self.freeScansUsed  = UserDefaults.standard.integer(forKey: "freeScansUsed")
-        self.dailyScansUsed = UserDefaults.standard.integer(forKey: "dailyScansUsed")
-        self.lastScanDate   = UserDefaults.standard.object(forKey: "lastScanDate") as? Date
         RevenueCatConfig.configureIfNeeded()
-        transactionListener = listenForTransactions()
+        if RevenueCatConfig.isConfigured {
+            mode = .revenueCat
+        } else {
+            #if DEBUG
+            mode = .storeKitDebug
+            #else
+            mode = .unavailable
+            #endif
+        }
+        // Start from the last known state so the first AI request after launch
+        // isn't metered as free for a paying user.
+        isSubscribed = mode == .unavailable ? false : AIAccessSettings.hasActivePlusEntitlement
+
+        switch mode {
+        case .revenueCat:
+            // Renewals, expirations, refunds and purchases made elsewhere.
+            updatesTask = Task { [weak self] in
+                for await info in Purchases.shared.customerInfoStream {
+                    self?.apply(info)
+                }
+            }
+        case .storeKitDebug:
+            updatesTask = Task { [weak self] in
+                for await result in Transaction.updates {
+                    if case .verified(let tx) = result {
+                        await tx.finish()
+                        await self?.checkEntitlements()
+                    }
+                }
+            }
+        case .unavailable:
+            break
+        }
+
         Task { await loadProducts() }
         Task { await checkEntitlements() }
     }
 
-    deinit { transactionListener?.cancel() }
-
-    // MARK: - Load products
+    // MARK: Load products
 
     func loadProducts() async {
-        if RevenueCatConfig.isConfigured {
-            await loadRevenueCatProducts()
-        } else {
-            await loadStoreKitProducts()
+        switch mode {
+        case .revenueCat:    await loadRevenueCatProducts()
+        case .storeKitDebug: await loadStoreKitProducts()
+        case .unavailable:   products = []
         }
     }
 
     private func loadRevenueCatProducts() async {
         do {
             let offerings = try await Purchases.shared.offerings()
+            currentOffering = offerings.current
             guard let current = offerings.current else { return }
-            products = current.availablePackages.compactMap { pkg in
-                PlusProduct(
-                    id:           pkg.identifier,
-                    productId:    pkg.storeProduct.productIdentifier,
-                    title:        titleFor(pkg.storeProduct.productIdentifier),
-                    displayPrice: pkg.storeProduct.localizedPriceString,
-                    detail:       detailFor(pkg.storeProduct.productIdentifier,
-                                            price: pkg.storeProduct.localizedPriceString),
-                    badge:        badgeFor(pkg.storeProduct.productIdentifier),
-                    source:       .revenueCat(pkg)
+            products = current.availablePackages.map { pkg in
+                let sp = pkg.storeProduct
+                let period: PlanPeriod
+                switch pkg.packageType {
+                case .annual:  period = .yearly
+                case .monthly: period = .monthly
+                case .weekly:  period = .weekly
+                default:       period = Self.period(forProductID: sp.productIdentifier)
+                }
+                let detail = "\(sp.localizedPriceString) / \(Self.noun(period))"
+                var terms: String?
+                if let intro = sp.introductoryDiscount {
+                    let length = Self.describe(intro.subscriptionPeriod)
+                    if intro.paymentMode == .freeTrial {
+                        terms = "\(length) free trial, then \(detail)"
+                    } else {
+                        terms = "\(intro.localizedPriceString) for \(length), then \(detail)"
+                    }
+                }
+                return PlusProduct(
+                    id: pkg.identifier,
+                    productId: sp.productIdentifier,
+                    period: period,
+                    title: Self.title(period, fallback: sp.localizedTitle),
+                    displayPrice: sp.localizedPriceString,
+                    detail: detail,
+                    badge: period == .yearly ? "Best Value" : nil,
+                    offerTerms: terms,
+                    source: .revenueCat(pkg)
                 )
-            }.sorted { sortOrder($0.productId) < sortOrder($1.productId) }
+            }.sorted { $0.period.rawValue < $1.period.rawValue }
         } catch {
             purchaseError = error.localizedDescription
         }
@@ -174,44 +202,67 @@ class StoreManager {
         do {
             let skProducts = try await Product.products(for: Self.allProductIDs)
             products = skProducts.map { sk in
-                PlusProduct(
-                    id:           sk.id,
-                    productId:    sk.id,
-                    title:        titleFor(sk.id),
+                let period = Self.period(forProductID: sk.id)
+                let detail = "\(sk.displayPrice) / \(Self.noun(period))"
+                var terms: String?
+                if let intro = sk.subscription?.introductoryOffer, intro.paymentMode == .freeTrial {
+                    terms = "\(intro.period.value)-\(Self.unitNoun(intro.period.unit)) free trial, then \(detail)"
+                }
+                return PlusProduct(
+                    id: sk.id,
+                    productId: sk.id,
+                    period: period,
+                    title: Self.title(period, fallback: sk.displayName),
                     displayPrice: sk.displayPrice,
-                    detail:       detailFor(sk.id, price: sk.displayPrice),
-                    badge:        badgeFor(sk.id),
-                    source:       .storeKit(sk)
+                    detail: detail,
+                    badge: period == .yearly ? "Best Value" : nil,
+                    offerTerms: terms,
+                    source: .storeKit(sk)
                 )
-            }.sorted { sortOrder($0.productId) < sortOrder($1.productId) }
+            }.sorted { $0.period.rawValue < $1.period.rawValue }
         } catch {
             purchaseError = error.localizedDescription
         }
     }
 
-    // MARK: - Check entitlements
+    // MARK: Entitlements
 
     func checkEntitlements() async {
         defer { hasCheckedEntitlements = true }
-        if RevenueCatConfig.isConfigured {
-            do {
-                let info = try await Purchases.shared.customerInfo()
-                isSubscribed = info.entitlements[RevenueCatConfig.entitlementID]?.isActive == true
-                currentSubscriptionProductID = info.entitlements[RevenueCatConfig.entitlementID]?.productIdentifier
-            } catch {
-                // Stay on free tier on network error
+        switch mode {
+        case .revenueCat:
+            if let info = try? await Purchases.shared.customerInfo() {
+                apply(info)
             }
-        } else {
-            // StoreKit fallback — check current entitlements
+        case .storeKitDebug:
+            var active = false
+            var plan: String?
             for await result in Transaction.currentEntitlements {
                 if case .verified(let tx) = result, Self.allProductIDs.contains(tx.productID) {
-                    isSubscribed = true
+                    active = true
+                    plan = Self.title(Self.period(forProductID: tx.productID), fallback: tx.productID)
                 }
             }
+            isSubscribed = active
+            activePlanTitle = plan
+        case .unavailable:
+            isSubscribed = false
         }
     }
 
-    // MARK: - Purchase
+    /// Called by RevenueCat's paywall and Customer Center callbacks too.
+    func apply(_ info: CustomerInfo) {
+        guard let entitlement = info.entitlements[RevenueCatConfig.entitlementID], entitlement.isActive else {
+            isSubscribed = false
+            activePlanTitle = nil
+            return
+        }
+        isSubscribed = true
+        let period = Self.period(forProductID: entitlement.productIdentifier)
+        activePlanTitle = period == .other ? nil : Self.title(period, fallback: "")
+    }
+
+    // MARK: Purchase
 
     func purchase(_ product: PlusProduct) {
         isPurchasing  = true
@@ -222,12 +273,12 @@ class StoreManager {
                 switch product.source {
                 case .revenueCat(let pkg):
                     let result = try await Purchases.shared.purchase(package: pkg)
-                    isSubscribed = result.customerInfo.entitlements[RevenueCatConfig.entitlementID]?.isActive == true
+                    if !result.userCancelled { apply(result.customerInfo) }
                 case .storeKit(let sk):
                     let result = try await sk.purchase()
-                    if case .success(let verification) = result,
-                       case .verified(_) = verification {
-                        isSubscribed = true
+                    if case .success(let verification) = result, case .verified(let tx) = verification {
+                        await tx.finish()
+                        await checkEntitlements()
                     }
                 }
             } catch {
@@ -236,82 +287,76 @@ class StoreManager {
         }
     }
 
-    // MARK: - Restore
+    // MARK: Restore
 
     func restorePurchases() {
+        purchaseError = nil
         Task {
-            if RevenueCatConfig.isConfigured {
+            switch mode {
+            case .revenueCat:
                 do {
                     let info = try await Purchases.shared.restorePurchases()
-                    isSubscribed = info.entitlements[RevenueCatConfig.entitlementID]?.isActive == true
+                    apply(info)
+                    if !isSubscribed { purchaseError = "No active subscription found for this Apple ID." }
                 } catch {
                     purchaseError = error.localizedDescription
                 }
-            } else {
+            case .storeKitDebug:
+                try? await AppStore.sync()
                 await checkEntitlements()
+            case .unavailable:
+                purchaseError = "Subscriptions aren't available in this build."
             }
         }
     }
 
-    // MARK: - Usage tracking
+    // MARK: Helpers
 
-    func recordScan() {
-        if AIProviderSettings.isUserAPIKey {
-            // User is using their own API key, do not consume subscription/free limits
-            return
-        }
-        if isSubscribed {
-            resetDailyCounterIfNeeded()
-            dailyScansUsed += 1
-        } else {
-            freeScansUsed += 1
-        }
+    private static func period(forProductID id: String) -> PlanPeriod {
+        let lower = id.lowercased()
+        if lower.contains("year") || lower.contains("annual") { return .yearly }
+        if lower.contains("month") { return .monthly }
+        if lower.contains("week")  { return .weekly }
+        return .other
     }
 
-    private func resetDailyCounterIfNeeded() {
-        let cal = Calendar.current
-        if let last = lastScanDate, cal.isDateInToday(last) { return }
-        dailyScansUsed = 0
-        lastScanDate   = Date()
-    }
-
-    // MARK: - Transaction listener
-
-    private func listenForTransactions() -> Task<Void, Never> {
-        Task.detached {
-            for await result in Transaction.updates {
-                if case .verified(let tx) = result {
-                    await tx.finish()
-                    await self.checkEntitlements()
-                }
-            }
+    private static func title(_ period: PlanPeriod, fallback: String) -> String {
+        switch period {
+        case .yearly:  return "Yearly"
+        case .monthly: return "Monthly"
+        case .weekly:  return "Weekly"
+        case .other:   return fallback
         }
     }
 
-    // MARK: - Helpers
-
-    private func titleFor(_ id: String) -> String {
-        if id.contains("yearly")  { return "Yearly" }
-        if id.contains("monthly") { return "Monthly" }
-        if id.contains("weekly")  { return "Weekly" }
-        return id
+    private static func noun(_ period: PlanPeriod) -> String {
+        switch period {
+        case .yearly:  return "year"
+        case .monthly: return "month"
+        case .weekly:  return "week"
+        case .other:   return "period"
+        }
     }
 
-    private func badgeFor(_ id: String) -> String? {
-        id.contains("yearly") ? "Best Value" : nil
+    private static func describe(_ period: SubscriptionPeriod) -> String {
+        let unit: String
+        switch period.unit {
+        case .day:   unit = "day"
+        case .week:  unit = "week"
+        case .month: unit = "month"
+        case .year:  unit = "year"
+        @unknown default: unit = "period"
+        }
+        return "\(period.value)-\(unit)"
     }
 
-    private func detailFor(_ id: String, price: String) -> String {
-        if id.contains("yearly")  { return "\(price) / year · save ~50%" }
-        if id.contains("monthly") { return "\(price) / month" }
-        if id.contains("weekly")  { return "\(price) / week" }
-        return price
-    }
-
-    private func sortOrder(_ id: String) -> Int {
-        if id.contains("yearly")  { return 0 }
-        if id.contains("monthly") { return 1 }
-        if id.contains("weekly")  { return 2 }
-        return 3
+    private static func unitNoun(_ unit: Product.SubscriptionPeriod.Unit) -> String {
+        switch unit {
+        case .day:   return "day"
+        case .week:  return "week"
+        case .month: return "month"
+        case .year:  return "year"
+        @unknown default: return "period"
+        }
     }
 }

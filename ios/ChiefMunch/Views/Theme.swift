@@ -68,6 +68,13 @@ enum AppThemeColor: String, CaseIterable, Identifiable {
         let application = UIApplication.shared
         guard application.supportsAlternateIcons,
               application.alternateIconName != themeColor.alternateIconName else { return }
+        if let name = themeColor.alternateIconName {
+            // Alternate icon sets aren't shipped yet; asking iOS for a missing
+            // one fails, so skip rather than attempt it on every launch.
+            let icons = Bundle.main.object(forInfoDictionaryKey: "CFBundleIcons") as? [String: Any]
+            let alternates = icons?["CFBundleAlternateIcons"] as? [String: Any] ?? [:]
+            guard alternates[name] != nil else { return }
+        }
         application.setAlternateIconName(themeColor.alternateIconName)
     }
 

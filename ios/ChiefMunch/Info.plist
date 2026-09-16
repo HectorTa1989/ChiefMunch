@@ -31,6 +31,10 @@
 	<key>RevenueCatAppleAPIKey</key>
 	<string>$(REVENUECAT_APPLE_API_KEY)</string>
 
+	<!-- Optional public support address for About → Send Feedback; hidden when empty. -->
+	<key>ChiefMunchSupportEmail</key>
+	<string>$(SUPPORT_EMAIL)</string>
+
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

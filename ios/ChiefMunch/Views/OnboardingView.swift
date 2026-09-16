@@ -28,7 +28,7 @@ struct OnboardingTheme {
     let textPrimary: Color
     let textSecondary: Color
     let textMuted: Color
-    
+
     var accentGradient: LinearGradient {
         LinearGradient(colors: [cyan, cyanGlow], startPoint: .leading, endPoint: .trailing)
     }
@@ -80,7 +80,7 @@ struct OnboardingView: View {
     @State private var activityLevel: ActivityLevel = .moderate
     @State private var goal: WeightGoal = .maintain
     @State private var goalWeightWhole = 65
-    @State private var selectedThemeKey = "cyan"
+    @State private var selectedThemeKey = AppThemeColor.mint.rawValue
     @State private var selectedAppearanceMode = "dark"
     @State private var geminiKey = ""
     @State private var showPaywall = false
@@ -90,11 +90,11 @@ struct OnboardingView: View {
 
     private var currentTheme: OnboardingTheme {
         let isDark = selectedAppearanceMode == "dark"
-        let appTheme = AppThemeColor(rawValue: selectedThemeKey) ?? .cyan
+        let appTheme = AppThemeColor(rawValue: selectedThemeKey) ?? .defaultColor
         let colors = appTheme.gradientColors
         let startColor = colors.first ?? .orange
         let endColor = colors.last ?? .orange
-        
+
         return OnboardingTheme(
             isDark: isDark,
             cyan: startColor,
@@ -141,19 +141,19 @@ struct OnboardingView: View {
                 // Page content
                 TabView(selection: $step) {
                     WelcomePage(onNext: { step = 1 }).tag(0)
-                    
-                    RatingPage(onNext: { step = 2 }, onBack: { step = 0 }).tag(1)
-                    
+
+                    PromisePage(onNext: { step = 2 }, onBack: { step = 0 }).tag(1)
+
                     HeightWeightPage(isMetric: $isMetric, heightCm: $heightCm, weightWhole: $weightWhole, onNext: { step = 3 }, onBack: { step = 1 }).tag(2)
-                    
+
                     ActivityPage(activityLevel: $activityLevel, onNext: { step = 4 }, onBack: { step = 2 }).tag(3)
-                    
+
                     GoalPage(goal: $goal, goalWeightWhole: $goalWeightWhole, isMetric: $isMetric, onNext: { step = 5 }, onBack: { step = 3 }).tag(4)
-                    
+
                     PlanReadyPage(isMetric: isMetric, heightCm: heightCm, weightWhole: weightWhole, activityLevel: activityLevel, goal: goal, onNext: { step = 6 }, onBack: { step = 4 }).tag(5)
-                    
+
                     ChooseYourLookPage(appearanceMode: $selectedAppearanceMode, selectedThemeKey: $selectedThemeKey, onNext: { step = 7 }, onBack: { step = 5 }).tag(6)
-                    
+
                     ApiKeyPage(geminiKey: $geminiKey, onComplete: { finish() }, onSkip: { finish() }, onBack: { step = 6 }).tag(7)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
@@ -161,7 +161,7 @@ struct OnboardingView: View {
                 .environment(\.onboardingTheme, currentTheme)
             }
         }
-        .sheet(isPresented: $showPaywall) { PaywallView() }
+        .sheet(isPresented: $showPaywall) { PlusPaywallView().environment(storeManager) }
     }
 
     private func finish() {
@@ -239,79 +239,42 @@ private struct WelcomePage: View {
     }
 }
 
-private struct RatingPage: View {
+// This page used to show five-star testimonials from named people and a
+// "+ 50,000 people" claim. None of it was real, which App Review rejects as
+// misleading. It now states what the app actually commits to.
+private struct PromisePage: View {
     @Environment(\.onboardingTheme) private var theme
-    private var cyan: Color { theme.cyan }
-    private var cyanGlow: Color { theme.cyanGlow }
-    private var bgBase: Color { theme.bgBase }
     private var bgSurface: Color { theme.bgSurface }
-    private var bgSurface2: Color { theme.bgSurface2 }
     private var bgOverlay: Color { theme.bgOverlay }
     private var textPrimary: Color { theme.textPrimary }
     private var textSecondary: Color { theme.textSecondary }
-    private var textMuted: Color { theme.textMuted }
 
     let onNext: () -> Void; let onBack: () -> Void
     var body: some View {
-        OnboardingPageShell(title: "Give us a rating", subtitle: "Built by users for users.", onBack: onBack) {
+        OnboardingPageShell(title: "Our promise", subtitle: "A calorie tracker that doesn't play games with you.", onBack: onBack) {
             ScrollView {
-                VStack(spacing: 20) {
-                    HStack(spacing: 6) {
-                        ForEach(0..<5) { _ in
-                            Image(systemName: "star.fill")
-                                .font(.system(size: 32))
-                                .foregroundColor(.orange)
-                        }
-                    }
-                    .padding(.vertical, 10)
-                    
-                    Text("This app was designed for people like you.")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundColor(textPrimary)
-                        .multilineTextAlignment(.center)
-                    
-                    Text("+ 50,000 people")
-                        .font(.system(size: 15))
-                        .foregroundColor(textSecondary)
-                    
-                    VStack(spacing: 12) {
-                        ReviewCard(user: "Landon Moore", text: "Finally a calorie tracker that uses AI. The photo scanner alone is worth it. I never miss a log anymore.")
-                        ReviewCard(user: "Konnor Jung", text: "This app has been a game changer. The AI coach and barcode scanner have kept me incredibly consistent with my daily logging.")
-                        ReviewCard(user: "Ethan Levi", text: "Simple, fast, and the design is beautiful. Makes calorie counting actually fun.")
-                    }
+                VStack(spacing: 12) {
+                    promise("🧾", "No billing tricks",
+                            "Prices and trial terms are shown before you pay. Cancel from inside the app.")
+                    promise("🔒", "Your log stays on your phone",
+                            "No account, no ads, no tracking. Meal photos are never kept on our servers.")
+                    promise("🔑", "Use your own AI key if you like",
+                            "Already pay for an AI provider? Add your key and ChiefMunch uses it, with no daily limits.")
                 }
             }
             Spacer()
             CTAButton("Continue", action: onNext)
         }
     }
-}
 
-private struct ReviewCard: View {
-    @Environment(\.onboardingTheme) private var theme
-    private var cyan: Color { theme.cyan }
-    private var cyanGlow: Color { theme.cyanGlow }
-    private var bgBase: Color { theme.bgBase }
-    private var bgSurface: Color { theme.bgSurface }
-    private var bgSurface2: Color { theme.bgSurface2 }
-    private var bgOverlay: Color { theme.bgOverlay }
-    private var textPrimary: Color { theme.textPrimary }
-    private var textSecondary: Color { theme.textSecondary }
-    private var textMuted: Color { theme.textMuted }
-
-    let user: String; let text: String
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(user).font(.system(size: 15, weight: .bold)).foregroundColor(textPrimary)
-                Spacer()
-                HStack(spacing: 2) {
-                    ForEach(0..<5) { _ in
-                        Image(systemName: "star.fill").font(.system(size: 10)).foregroundColor(.orange)
-                    }
-                }
+    private func promise(_ emoji: String, _ title: String, _ body: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Text(emoji).font(.system(size: 26))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.system(size: 16, weight: .bold)).foregroundColor(textPrimary)
+                Text(body).font(.system(size: 14)).foregroundColor(textSecondary)
             }
-            Text(text).font(.system(size: 13)).foregroundColor(textSecondary)
+            Spacer(minLength: 0)
         }
         .padding(16)
         .background(bgSurface)
@@ -341,10 +304,10 @@ private struct HeightWeightPage: View {
         OnboardingPageShell(title: "Height & weight", subtitle: "Helps compute your daily targets.", onBack: onBack) {
             UnitToggle(isMetric: $isMetric)
                 .padding(.bottom, 12)
-            
+
             VStack(alignment: .leading, spacing: 16) {
                 Text("How tall are you?").font(.system(size: 15, weight: .semibold)).foregroundColor(textSecondary)
-                
+
                 HStack {
                     Picker("", selection: $heightCm) {
                         ForEach(isMetric ? 100...220 : 40...90, id: \.self) { val in
@@ -357,7 +320,7 @@ private struct HeightWeightPage: View {
                 .padding().background(bgSurface).cornerRadius(12).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(bgOverlay))
 
                 Text("What's your weight?").font(.system(size: 15, weight: .semibold)).foregroundColor(textSecondary)
-                
+
                 HStack {
                     Picker("", selection: $weightWhole) {
                         ForEach(isMetric ? 30...200 : 70...400, id: \.self) { val in
@@ -502,7 +465,7 @@ private struct PlanReadyPage: View {
             activityLevel: activityLevel,
             goal: goal
         )
-        
+
         return OnboardingPageShell(title: "Your plan is ready", subtitle: "Personalised daily targets, built to reach your goals.", onBack: onBack) {
             VStack(spacing: 20) {
                 VStack(spacing: 8) {
@@ -583,7 +546,7 @@ private struct ChooseYourLookPage: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     Text("DISPLAY MODE").font(.system(size: 13, weight: .bold)).foregroundColor(textSecondary)
-                    
+
                     HStack(spacing: 8) {
                         ForEach(["light", "dark"], id: \.self) { mode in
                             Button { appearanceMode = mode } label: {
@@ -600,16 +563,16 @@ private struct ChooseYourLookPage: View {
                     .padding(4).background(bgSurface).cornerRadius(12)
 
                     Text("COLOR THEME").font(.system(size: 13, weight: .bold)).foregroundColor(textSecondary)
-                    
+
                     let themes = [
                         ("purple", "Aurora", [Color.purple, Color.blue]),
-                        ("cyan", "Cosmic Tide", [Color(hex: 0x00D4D4), Color(hex: 0x00FFFF)]),
+                        ("mint", "Cosmic Tide", [Color(hex: 0x00D4D4), Color(hex: 0x00FFFF)]),
                         ("green", "Verdant", [Color.green, Color.mint]),
                         ("amber", "Midas", [Color.yellow, Color.orange]),
                         ("red", "Inferno", [Color.red, Color.orange]),
                         ("teal", "Eclipse", [Color.teal, Color.cyan])
                     ]
-                    
+
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                         ForEach(themes, id: \.1) { (key, name, colors) in
                             Button { selectedThemeKey = key } label: {

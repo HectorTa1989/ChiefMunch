@@ -26,6 +26,8 @@ struct SettingsView: View {
     @State private var showAPIKeyEntry     = false
     @State private var showProfile         = false
     @State private var showPaywall         = false
+    @State private var showManage          = false
+    @State private var apiKeyEntryProvider: AIProvider = AIProviderSettings.currentProvider
     @State private var showClearConfirm    = false
     @State private var apiKeyEntry         = ""
     @State private var showKey             = false
@@ -34,6 +36,12 @@ struct SettingsView: View {
     private var provider: AIProvider   { AIProviderSettings.currentProvider }
     private var hasKey: Bool {
         AIProviderSettings.isUserAPIKey || provider == .gemini
+    }
+
+    private var planSubtitle: String {
+        if AIQuota.shared.hasOwnCredentials { return "Own API key · unlimited" }
+        let left = AIQuota.shared.remaining(.scan) ?? AIQuota.freeScansPerDay
+        return "\(left) of \(AIQuota.freeScansPerDay) free scans left today"
     }
 
     var body: some View {
@@ -47,11 +55,19 @@ struct SettingsView: View {
                         .padding(.horizontal, 20).padding(.top, 56).padding(.bottom, 20)
 
                     // ── Subscription
-                    if !storeManager.isSubscribed {
-                        SettingSection("ChiefMunch Plus") {
+                    SettingSection("ChiefMunch Plus") {
+                        if storeManager.isSubscribed {
+                            SettingRow(
+                                icon: "star.fill",
+                                label: "ChiefMunch Plus\(storeManager.activePlanTitle.map { " · \($0)" } ?? "")",
+                                value: "Manage or cancel",
+                                iconColor: cyan,
+                                action: { showManage = true }
+                            )
+                        } else {
                             SettingRow(
                                 icon: "star.fill", label: "Upgrade to Plus",
-                                value: "30 scans/day",
+                                value: planSubtitle,
                                 iconColor: cyan,
                                 action: { showPaywall = true }
                             )
@@ -79,7 +95,7 @@ struct SettingsView: View {
                                            apiKeyEntry = AIProviderSettings.apiKey(for: .groq) ?? ""
                                            showAPIKeyEntry = true
                                        })
-                            
+
                             // Show Gemini Key (as fallback)
                             let hasGemKey = AIProviderSettings.apiKey(for: .gemini) != nil
                             SettingRow(icon: "cloud.fill", label: "Cloudflare AI + Gemini",
@@ -100,7 +116,7 @@ struct SettingsView: View {
                                        iconColor: hasKey ? cyan : colorError,
                                        action: { apiKeyEntry = AIProviderSettings.isUserAPIKey ? (AIProviderSettings.currentAPIKey ?? "") : ""; showAPIKeyEntry = true })
                         }
-                        
+
                         NavigationLink {
                             DatabaseKeysView()
                         } label: {
@@ -234,8 +250,11 @@ struct SettingsView: View {
                 }
             }
             .sheet(isPresented: $showProviderPicker) { ProviderPickerSheet() }
-            .sheet(isPresented: $showAPIKeyEntry) { APIKeySheet(provider: provider, key: $apiKeyEntry) }
-            .sheet(isPresented: $showPaywall) { PaywallView() }
+            .sheet(isPresented: $showAPIKeyEntry) {
+                APIKeySheet(provider: GeminiService.useAdvancedAIWaterfall ? apiKeyEntryProvider : provider, key: $apiKeyEntry)
+            }
+            .sheet(isPresented: $showPaywall) { PlusPaywallView().environment(storeManager) }
+            .sheet(isPresented: $showManage) { ManageSubscriptionView().environment(storeManager) }
             .confirmationDialog("Clear all data?", isPresented: $showClearConfirm, titleVisibility: .visible) {
                 Button("Delete Everything", role: .destructive) {
                     foodStore.clearAll()

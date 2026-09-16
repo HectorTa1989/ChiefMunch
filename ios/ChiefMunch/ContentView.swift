@@ -52,6 +52,7 @@ struct ContentView: View {
     @Environment(WaterStore.self) private var waterStore
 
     @State private var selectedTab: Tab = .home
+    @State private var showQuotaPaywall = false
     @AppStorage(AppThemeColor.storageKey) private var themeColorRaw = AppThemeColor.defaultColor.rawValue
 
     var body: some View {
@@ -100,6 +101,14 @@ struct ContentView: View {
             ChiefMunchTabBar(selectedTab: $selectedTab)
         }
         .background(bgBase.ignoresSafeArea())
+        // Any AI request refused for quota lands here, so call sites don't each
+        // need billing logic.
+        .onReceive(NotificationCenter.default.publisher(for: AIQuota.paywallRequested)) { _ in
+            showQuotaPaywall = true
+        }
+        .sheet(isPresented: $showQuotaPaywall) {
+            PlusPaywallView().environment(storeManager)
+        }
     }
 }
 

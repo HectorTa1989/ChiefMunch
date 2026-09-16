@@ -34,7 +34,7 @@ struct HomeView: View {
     @State private var healthKitActiveCalories = 0
     @State private var healthInsight: HealthInsight? = nil
     @State private var healthInsightDismissed = false
-    
+
     @AppStorage("weeklyRollingEnabled") private var weeklyRollingEnabled = false
     @AppStorage("emailSyncToken")       private var emailSyncToken = ""
 
@@ -50,17 +50,17 @@ struct HomeView: View {
         guard weeklyRollingEnabled else { return WeeklyRollingState() }
         let cal = Calendar.current
         let today = Date()
-        
+
         var comps = cal.dateComponents([.yearForWeekOfYear, .weekOfYear], from: today)
         comps.weekday = 2 // Monday
         let monday = cal.date(from: comps) ?? today
         let startOfMonday = cal.startOfDay(for: monday)
         let endOfToday = cal.date(bySettingHour: 23, minute: 59, second: 59, of: today) ?? today
-        
+
         let weekConsumed = foodStore.entries.filter { entry in
             entry.timestamp >= startOfMonday && entry.timestamp <= endOfToday
         }.reduce(0) { $0 + $1.calories }
-        
+
         let weekday = cal.component(.weekday, from: today)
         let daysElapsed: Int
         switch weekday {
@@ -73,11 +73,11 @@ struct HomeView: View {
         case 7: daysElapsed = 6
         default: daysElapsed = 1
         }
-        
+
         let remainingDays = max(1, 8 - daysElapsed)
         let weekBudget = calorieGoal * 7
         let adjustedDailyGoal = remainingDays > 0 ? max(0, (weekBudget - weekConsumed) / remainingDays) : 0
-        
+
         return WeeklyRollingState(
             enabled: true,
             adjustedDailyGoal: adjustedDailyGoal,
@@ -109,7 +109,7 @@ struct HomeView: View {
             let date = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: ts))
             return date == selectedDay ? cals : nil
         }.reduce(0, +)
-        
+
         let hkCals = Calendar.current.isDateInToday(selectedDate) ? healthKitActiveCalories : 0
         return manualCals + hkCals
     }
@@ -232,7 +232,7 @@ struct HomeView: View {
                             .foregroundColor(Color(hex: 0xFAFAFA))
                             .padding(.horizontal, 16)
                             .padding(.top, 8)
-                        
+
                         HStack(spacing: 12) {
                             WaterTrackCard(
                                 todayMl: waterStore.todayIntake(),
@@ -241,7 +241,7 @@ struct HomeView: View {
                                 }
                             )
                             .frame(maxWidth: .infinity)
-                            
+
                             WeightTrackCard(
                                 latestWeight: weightStore.latest?.weightKg,
                                 useMetric: useMetric,
@@ -463,7 +463,6 @@ struct HomeView: View {
                     for entry in finalEntries {
                         foodStore.add(entry)
                     }
-                    storeManager.recordScan()
                     analyzingResultGroup = nil
                 }
             )
@@ -499,7 +498,7 @@ struct HomeView: View {
             .environment(foodStore)
             .environment(customFoodStore)
         }
-        .sheet(isPresented: $showPaywall) { PaywallView() }
+        .sheet(isPresented: $showPaywall) { PlusPaywallView().environment(storeManager) }
         .task {
             await loadHealthInsight()
             if emailSyncToken.isEmpty {
@@ -514,11 +513,11 @@ struct HomeView: View {
 
     private func loadHealthInsight() async {
         guard healthKit.isAuthorized else { return }
-        
+
         let sleepHours = await healthKit.readSleepDurationHours()
         let steps      = await healthKit.readStepsToday()
         let activeCals = await healthKit.readActiveCaloriesToday()
-        
+
         if let sleep = sleepHours, sleep < 6.5 {
             healthInsight = HealthInsight(
                 emoji: "😴",
@@ -551,8 +550,10 @@ struct HomeView: View {
         }
     }
 
+    /// Pre-check before opening a capture flow, so the user isn't asked to
+    /// take a photo only to be refused. The request itself is metered too.
     private func checkQuotaAndOpen(_ action: () -> Void) {
-        if storeManager.canScan { action() }
+        if AIQuota.shared.canStart(.scan) { action() }
         else { showPaywall = true }
     }
 }
@@ -690,7 +691,7 @@ struct CameraCaptureSheet: View {
             do {
                 var widthCm: Double? = nil
                 var heightCm: Double? = nil
-                
+
                 if isReferenceMode {
                     analysisProgressText = "Calibrating..."
                     if let dims = await PortionSizingService.estimateFoodDimensions(image: image) {
@@ -698,7 +699,7 @@ struct CameraCaptureSheet: View {
                         heightCm = dims.heightCm
                     }
                 }
-                
+
                 let result: [FoodAnalysis]
                 if isNutritionLabelMode {
                     let labelAnalysis = try await GeminiService.analyzeNutritionLabel(
@@ -722,15 +723,14 @@ struct CameraCaptureSheet: View {
                         }
                     )
                 }
-                
+
                 await MainActor.run {
-                    storeManager.recordScan()
                     onResult(result, image, widthCm, heightCm, isNutritionLabelMode ? .nutritionLabel : .snapFood)
                 }
             } catch {
                 let nsError = error as NSError
                 let isOffline = nsError.domain == NSURLErrorDomain && (nsError.code == NSURLErrorNotConnectedToInternet || nsError.code == NSURLErrorCannotFindHost || nsError.code == NSURLErrorTimedOut)
-                
+
                 await MainActor.run {
                     if isOffline {
                         let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent("offline_photo_\(Date().timeIntervalSince1970).jpg")
@@ -802,13 +802,13 @@ struct BarcodeResultDialog: View {
             VStack(spacing: 8) {
                 Text(entry.emoji ?? "🍱")
                     .font(.system(size: 48))
-                
+
                 Text(entry.name)
                     .font(.system(size: 18, weight: .bold))
                     .foregroundColor(textPrimary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 16)
-                
+
                 Text("\(entry.calories) kcal · P: \(Int(entry.protein))g · C: \(Int(entry.carbs))g · F: \(Int(entry.fat))g")
                     .font(.system(size: 14))
                     .foregroundColor(textSecondary)
@@ -830,7 +830,7 @@ struct BarcodeResultDialog: View {
                         .background(cyanAccent)
                         .cornerRadius(12)
                 }
-                
+
                 Button(action: onDismiss) {
                     Text("Cancel")
                         .font(.system(size: 15))
@@ -881,7 +881,7 @@ struct UnifiedCameraPreviewRepresentable: UIViewControllerRepresentable {
     class Coordinator: NSObject {
         var parent: UnifiedCameraPreviewRepresentable
         init(_ parent: UnifiedCameraPreviewRepresentable) { self.parent = parent }
-        
+
         func updateMode(isLabelMode: Bool) {
             parent.isNutritionLabelMode = isLabelMode
             if isLabelMode {
@@ -896,27 +896,27 @@ class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsD
     var onBarcodeScanned: ((String) -> Void)?
     var onCancel: (() -> Void)?
     var onModeChanged: ((Bool) -> Void)?
-    
+
     var isReferenceMode: Bool = false
     var isNutritionLabelMode: Bool = false
-    
+
     var captureSession: AVCaptureSession?
     var previewLayer: AVCaptureVideoPreviewLayer?
     var photoOutput: AVCapturePhotoOutput?
     var metadataOutput: AVCaptureMetadataOutput?
-    
+
     var instructionLabel: UILabel?
     var referenceButton: UIButton?
     var modeSegmentedControl: UISegmentedControl?
-    
+
     var hasScannedBarcode = false
-    
+
     override func viewDidLoad() {
         super.viewDidLoad()
         setupSession()
         setupUI()
     }
-    
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         hasScannedBarcode = false
@@ -926,37 +926,37 @@ class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsD
             }
         }
     }
-    
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         if let session = captureSession, session.isRunning {
             session.stopRunning()
         }
     }
-    
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         previewLayer?.frame = view.bounds
     }
-    
+
     private func setupSession() {
         let session = AVCaptureSession()
         session.sessionPreset = .photo
         self.captureSession = session
-        
+
         guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
               let input = try? AVCaptureDeviceInput(device: device) else { return }
-              
+
         if session.canAddInput(input) {
             session.addInput(input)
         }
-        
+
         let photoOut = AVCapturePhotoOutput()
         if session.canAddOutput(photoOut) {
             session.addOutput(photoOut)
             self.photoOutput = photoOut
         }
-        
+
         let metaOut = AVCaptureMetadataOutput()
         if session.canAddOutput(metaOut) {
             session.addOutput(metaOut)
@@ -964,28 +964,28 @@ class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsD
             metaOut.metadataObjectTypes = [.ean8, .ean13, .pdf417, .qr, .upce, .code128]
             self.metadataOutput = metaOut
         }
-        
+
         let preview = AVCaptureVideoPreviewLayer(session: session)
         preview.videoGravity = .resizeAspectFill
         preview.frame = view.bounds
         view.layer.addSublayer(preview)
         self.previewLayer = preview
-        
+
         DispatchQueue.global(qos: .userInitiated).async {
             session.startRunning()
         }
     }
-    
+
     private func setupUI() {
         let overlay = UIView(frame: view.bounds)
         overlay.backgroundColor = .clear
         overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(overlay)
-        
+
         let shutterContainer = UIView()
         shutterContainer.translatesAutoresizingMaskIntoConstraints = false
         overlay.addSubview(shutterContainer)
-        
+
         let shutterBtn = UIButton(type: .custom)
         shutterBtn.translatesAutoresizingMaskIntoConstraints = false
         shutterBtn.backgroundColor = UIColor(red: 0.0, green: 0.83, blue: 0.83, alpha: 1.0)
@@ -994,7 +994,7 @@ class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsD
         shutterBtn.tintColor = UIColor(red: 0.04, green: 0.04, blue: 0.04, alpha: 1.0)
         shutterBtn.addTarget(self, action: #selector(capturePhoto), for: .touchUpInside)
         shutterContainer.addSubview(shutterBtn)
-        
+
         let cancelBtn = UIButton(type: .system)
         cancelBtn.translatesAutoresizingMaskIntoConstraints = false
         cancelBtn.setTitle("Cancel", for: .normal)
@@ -1002,14 +1002,14 @@ class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsD
         cancelBtn.tintColor = .white
         cancelBtn.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
         overlay.addSubview(cancelBtn)
-        
+
         let galleryBtn = UIButton(type: .custom)
         galleryBtn.translatesAutoresizingMaskIntoConstraints = false
         galleryBtn.setImage(UIImage(systemName: "photo.on.rectangle.angled"), for: .normal)
         galleryBtn.tintColor = .white
         galleryBtn.addTarget(self, action: #selector(galleryTapped), for: .touchUpInside)
         overlay.addSubview(galleryBtn)
-        
+
         let refBtn = UIButton(type: .custom)
         refBtn.translatesAutoresizingMaskIntoConstraints = false
         refBtn.layer.cornerRadius = 18
@@ -1017,7 +1017,7 @@ class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsD
         refBtn.addTarget(self, action: #selector(toggleReferenceMode), for: .touchUpInside)
         overlay.addSubview(refBtn)
         self.referenceButton = refBtn
-        
+
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
         label.numberOfLines = 0
@@ -1031,7 +1031,7 @@ class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsD
         label.isHidden = !isReferenceMode
         overlay.addSubview(label)
         self.instructionLabel = label
-        
+
         let items = ["AI Snap", "Nutrition Label"]
         let sc = UISegmentedControl(items: items)
         sc.translatesAutoresizingMaskIntoConstraints = false
@@ -1042,52 +1042,52 @@ class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsD
         sc.addTarget(self, action: #selector(modeChanged(_:)), for: .valueChanged)
         overlay.addSubview(sc)
         self.modeSegmentedControl = sc
-        
+
         NSLayoutConstraint.activate([
             sc.bottomAnchor.constraint(equalTo: shutterContainer.topAnchor, constant: -20),
             sc.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
             sc.widthAnchor.constraint(equalToConstant: 220),
             sc.heightAnchor.constraint(equalToConstant: 32),
-            
+
             refBtn.topAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.topAnchor, constant: 16),
             refBtn.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -16),
             refBtn.widthAnchor.constraint(equalToConstant: 140),
             refBtn.heightAnchor.constraint(equalToConstant: 36),
-            
+
             label.topAnchor.constraint(equalTo: refBtn.bottomAnchor, constant: 12),
             label.leadingAnchor.constraint(equalTo: overlay.leadingAnchor, constant: 20),
             label.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -20),
             label.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            
+
             shutterContainer.bottomAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.bottomAnchor, constant: -32),
             shutterContainer.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
             shutterContainer.widthAnchor.constraint(equalToConstant: 72),
             shutterContainer.heightAnchor.constraint(equalToConstant: 72),
-            
+
             shutterBtn.topAnchor.constraint(equalTo: shutterContainer.topAnchor),
             shutterBtn.bottomAnchor.constraint(equalTo: shutterContainer.bottomAnchor),
             shutterBtn.leadingAnchor.constraint(equalTo: shutterContainer.leadingAnchor),
             shutterBtn.trailingAnchor.constraint(equalTo: shutterContainer.trailingAnchor),
-            
+
             cancelBtn.centerYAnchor.constraint(equalTo: shutterContainer.centerYAnchor),
             cancelBtn.leadingAnchor.constraint(equalTo: overlay.leadingAnchor, constant: 32),
-            
+
             galleryBtn.centerYAnchor.constraint(equalTo: shutterContainer.centerYAnchor),
             galleryBtn.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -32)
         ])
-        
+
         updateOverlay()
     }
-    
+
     @objc private func capturePhoto() {
         let settings = AVCapturePhotoSettings()
         photoOutput?.capturePhoto(with: settings, delegate: self)
     }
-    
+
     @objc private func cancelTapped() {
         onCancel?()
     }
-    
+
     @objc private func galleryTapped() {
         var config = PHPickerConfiguration()
         config.filter = .images
@@ -1096,12 +1096,12 @@ class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsD
         picker.delegate = self
         present(picker, animated: true)
     }
-    
+
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
         guard let provider = results.first?.itemProvider,
               provider.canLoadObject(ofClass: UIImage.self) else { return }
-        
+
         provider.loadObject(ofClass: UIImage.self) { [weak self] image, error in
             if let image = image as? UIImage {
                 DispatchQueue.main.async {
@@ -1110,7 +1110,7 @@ class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsD
             }
         }
     }
-    
+
     @objc private func toggleReferenceMode() {
         isReferenceMode.toggle()
         updateOverlay()
@@ -1120,7 +1120,7 @@ class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsD
         let isLabelMode = (sender.selectedSegmentIndex == 1)
         onModeChanged?(isLabelMode)
     }
-    
+
     func updateOverlay() {
         referenceButton?.isHidden = isNutritionLabelMode
         if isNutritionLabelMode {
@@ -1139,21 +1139,21 @@ class UnifiedCameraController: UIViewController, AVCaptureMetadataOutputObjectsD
         }
         modeSegmentedControl?.selectedSegmentIndex = isNutritionLabelMode ? 1 : 0
     }
-    
+
     func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection) {
         guard !hasScannedBarcode,
               let metadataObject = metadataObjects.first,
               let readableObject = metadataObject as? AVMetadataMachineReadableCodeObject,
               let barcodeValue = readableObject.stringValue else { return }
-              
+
         hasScannedBarcode = true
-        
+
         let generator = UIImpactFeedbackGenerator(style: .medium)
         generator.impactOccurred()
-        
+
         onBarcodeScanned?(barcodeValue)
     }
-    
+
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         guard error == nil, let data = photo.fileDataRepresentation(), let image = UIImage(data: data) else { return }
         onCapture?(image)
@@ -1186,7 +1186,7 @@ struct HealthInsightBanner: View {
                     .lineLimit(2)
             }
             Spacer()
-            
+
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .semibold))

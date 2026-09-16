@@ -5,5 +5,6 @@
 
 REVENUECAT_APPLE_API_KEY =
 DEVELOPMENT_TEAM =
+SUPPORT_EMAIL =
 
 #include? "Secrets.xcconfig"

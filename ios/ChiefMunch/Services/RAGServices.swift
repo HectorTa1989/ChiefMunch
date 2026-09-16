@@ -18,36 +18,36 @@ struct USDAService {
               let url = URL(string: "https://api.nal.usda.gov/fdc/v1/foods/search?query=\(encodedQuery)&pageSize=3&api_key=\(apiKey)") else {
             return ""
         }
-        
+
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.setValue("ChiefMunch-iOS/1.0", forHTTPHeaderField: "User-Agent")
-        
+
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             return ""
         }
-        
+
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let foods = root["foods"] as? [[String: Any]] else {
             return ""
         }
-        
+
         var sb = ""
         for food in foods {
             let description = food["description"] as? String ?? ""
             guard let nutrients = food["foodNutrients"] as? [[String: Any]] else { continue }
-            
+
             var kcal = 0.0
             var protein = 0.0
             var carbs = 0.0
             var fat = 0.0
-            
+
             for nut in nutrients {
                 let name = nut["nutrientName"] as? String ?? ""
                 let id = nut["nutrientId"] as? Int ?? 0
                 let val = nut["value"] as? Double ?? 0.0
-                
+
                 if id == 208 || id == 1008 || name.localizedCaseInsensitiveContains("Energy") {
                     kcal = val
                 } else if id == 203 || id == 1003 || name.localizedCaseInsensitiveContains("Protein") {
@@ -60,7 +60,7 @@ struct USDAService {
             }
             sb += "- USDA: \(description) (per 100g): \(kcal) kcal, P: \(protein)g, C: \(carbs)g, F: \(fat)g\n"
         }
-        
+
         return sb
     }
 }
@@ -71,82 +71,82 @@ struct USDAService {
 class FatSecretService {
     private static var accessToken: String? = nil
     private static var tokenExpiryTime: Date? = nil
-    
+
     private static func getAccessToken(clientId: String, clientSecret: String) async throws -> String? {
         if let token = accessToken, let expiry = tokenExpiryTime, Date() < expiry {
             return token
         }
-        
+
         guard let url = URL(string: "https://oauth.fatsecret.com/connect/token") else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("ChiefMunch-iOS/1.0", forHTTPHeaderField: "User-Agent")
-        
+
         let loginString = "\(clientId):\(clientSecret)"
         if let loginData = loginString.data(using: .utf8) {
             request.setValue("Basic \(loginData.base64EncodedString())", forHTTPHeaderField: "Authorization")
         }
-        
+
         let bodyString = "grant_type=client_credentials&scope=basic"
         request.httpBody = bodyString.data(using: .utf8)
-        
+
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             return nil
         }
-        
+
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let token = json["access_token"] as? String,
               let expiresSec = json["expires_in"] as? Double else {
             return nil
         }
-        
+
         accessToken = token
         tokenExpiryTime = Date().addingTimeInterval(expiresSec - 60)
         return token
     }
-    
+
     static func search(query: String, clientId: String, clientSecret: String) async throws -> String {
         guard let token = try await getAccessToken(clientId: clientId, clientSecret: clientSecret) else { return "" }
         guard let encodedQuery = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let url = URL(string: "https://platform.fatsecret.com/rest/server.api?method=foods.search.v3&search_expression=\(encodedQuery)&max_results=3&format=json") else {
             return ""
         }
-        
+
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("ChiefMunch-iOS/1.0", forHTTPHeaderField: "User-Agent")
-        
+
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             return ""
         }
-        
+
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let foodsObj = json["foods"] as? [String: Any],
               let foodArray = foodsObj["food"] as? [[String: Any]] else {
             return ""
         }
-        
+
         var sb = ""
         for food in foodArray {
             let foodName = food["food_name"] as? String ?? ""
             let desc = food["food_description"] as? String ?? ""
-            
+
             let kcal = parseRegex(text: desc, pattern: "Calories:\\s*(\\d+)") ?? "0"
             let fat = parseRegex(text: desc, pattern: "Fat:\\s*([\\d\\.]+)g") ?? "0.0"
             let carbs = parseRegex(text: desc, pattern: "Carbs:\\s*([\\d\\.]+)g") ?? "0.0"
             let protein = parseRegex(text: desc, pattern: "Protein:\\s*([\\d\\.]+)g") ?? "0.0"
             let portion = desc.components(separatedBy: "-").first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Per serving"
-            
+
             sb += "- FatSecret: \(foodName) (\(portion)): \(kcal) kcal, P: \(protein)g, C: \(carbs)g, F: \(fat)g\n"
         }
-        
+
         return sb
     }
-    
+
     private static func parseRegex(text: String, pattern: String) -> String? {
         guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return nil }
         let nsString = text as NSString
@@ -160,31 +160,23 @@ class FatSecretService {
 // Unified RAG Service Coordinator
 // ─────────────────────────────────────────────────────────────
 struct RAGService {
-    
+
     private static func extractSearchTerms(description: String) async -> [String] {
-        let apiKey = AIProviderSettings.currentAPIKey
-        
-        // Try fast LLM extraction first
-        if let apiKey = apiKey, !apiKey.isEmpty {
+        // Try fast LLM extraction first — only with the user's own key, so the
+        // extra call never spends our shared budget.
+        if AIQuota.shared.hasOwnCredentials {
             do {
                 let prompt = "Extract 1 to 3 distinct search terms from: \"\(description)\". Return ONLY a JSON array of strings (e.g. [\"scrambled egg\", \"whole wheat bread\"]). No markdown, no explanation."
-                let raw = try await GeminiService.dispatch(
-                    provider: AIProviderSettings.currentProvider,
-                    model: AIProviderSettings.currentModel,
-                    baseURL: AIProviderSettings.currentBaseURL,
-                    apiKey: apiKey,
-                    prompt: prompt,
-                    imageDataList: []
-                )
-                
+                let raw = try await GeminiService.callAI(prompt: prompt, imageDataList: [])
+
                 var clean = raw.replacingOccurrences(of: "```json", with: "")
                     .replacingOccurrences(of: "```", with: "")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                
+
                 if let start = clean.range(of: "["), let end = clean.range(of: "]", options: .backwards) {
                     clean = String(clean[start.lowerBound...end.upperBound])
                 }
-                
+
                 if let data = clean.data(using: .utf8),
                    let array = try? JSONSerialization.jsonObject(with: data) as? [String] {
                     return array
@@ -193,12 +185,12 @@ struct RAGService {
                 print("RAGService: AI term extraction failed, using fallback.")
             }
         }
-        
+
         // Fallback local regex parsing
         let rawTerms = description.components(separatedBy: CharacterSet(charactersIn: ",+;")).flatMap {
             $0.components(separatedBy: " and ")
         }
-        
+
         var terms: [String] = []
         for term in rawTerms {
             let cleaned = term.replacingOccurrences(of: "\\b\\d+\\b", with: "", options: .regularExpression)
@@ -208,10 +200,10 @@ struct RAGService {
                 terms.append(cleaned)
             }
         }
-        
+
         return terms.isEmpty ? [description] : terms
     }
-    
+
     // Fast variant: accepts pre-identified food terms (skips the AI term-extraction call)
     // and fetches USDA/FatSecret for all terms in parallel using a TaskGroup.
     static func performRagFast(terms: [String]) async -> String {
@@ -273,36 +265,29 @@ struct RAGService {
         let terms = await extractSearchTerms(description: description)
         return await performRagFast(terms: terms)
     }
-    
+
     static func identifyImageFoods(image: UIImage) async -> [String] {
-        let apiKey = AIProviderSettings.currentAPIKey
-        guard let apiKey = apiKey, !apiKey.isEmpty else { return [] }
+        // Only with the user's own key, so the extra call never spends our shared budget.
+        guard AIQuota.shared.hasOwnCredentials else { return [] }
         // Use a smaller image for identification — we only need food names, not fine details.
         // This significantly reduces payload size and network transfer time.
         let targetSize = CGSize(width: 512, height: 512)
         let scale = min(targetSize.width / image.size.width, targetSize.height / image.size.height, 1.0)
         let resized = scale < 1.0 ? image.resized(to: CGSize(width: image.size.width * scale, height: image.size.height * scale)) : image
         guard let data = resized.jpegData(compressionQuality: 0.5) else { return [] }
-        
+
         do {
             let prompt = "Identify the individual food items/dishes in this image. Return ONLY a JSON array of strings (e.g. [\"pepperoni pizza\", \"greek salad\"]). No markdown, no explanation."
-            let raw = try await GeminiService.dispatch(
-                provider: AIProviderSettings.currentProvider,
-                model: AIProviderSettings.currentModel,
-                baseURL: AIProviderSettings.currentBaseURL,
-                apiKey: apiKey,
-                prompt: prompt,
-                imageDataList: [data]
-            )
-            
+            let raw = try await GeminiService.callAI(prompt: prompt, imageDataList: [data])
+
             var clean = raw.replacingOccurrences(of: "```json", with: "")
                 .replacingOccurrences(of: "```", with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            
+
             if let start = clean.range(of: "["), let end = clean.range(of: "]", options: .backwards) {
                 clean = String(clean[start.lowerBound...end.upperBound])
             }
-            
+
             if let data = clean.data(using: .utf8),
                let array = try? JSONSerialization.jsonObject(with: data) as? [String] {
                 return array
@@ -310,7 +295,7 @@ struct RAGService {
         } catch {
             print("RAGService: identifyImageFoods failed: \(error.localizedDescription)")
         }
-        
+
         return []
     }
 }
