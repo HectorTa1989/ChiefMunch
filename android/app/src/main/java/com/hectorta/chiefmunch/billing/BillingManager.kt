@@ -263,12 +263,12 @@ class BillingManager(context: Context) {
     private fun testStoreProducts(): List<ChiefMunchProduct> = listOf(
         ChiefMunchProduct(
             id = "test.plus.yearly", period = PlanPeriod.YEARLY, title = "Yearly",
-            displayPrice = "$29.99", detail = "$29.99 / year", badge = "Best Value",
-            offerTerms = "7-day free trial, then $29.99 / year", rcPackage = null
+            displayPrice = "$59.99", detail = "$59.99 / year", badge = "Best Value",
+            offerTerms = "7-day free trial, then $59.99 / year", rcPackage = null
         ),
         ChiefMunchProduct(
             id = "test.plus.monthly", period = PlanPeriod.MONTHLY, title = "Monthly",
-            displayPrice = "$4.99", detail = "$4.99 / month", badge = null,
+            displayPrice = "$9.99", detail = "$9.99 / month", badge = null,
             offerTerms = null, rcPackage = null
         )
     )

@@ -5,7 +5,7 @@
  * and the App Store requires Terms of Use for auto-renewing subscriptions.
  * Keep the privacy text in step with the in-app screens:
  *   Android: android/app/src/main/java/com/hectorta/chiefmunch/ui/privacy/PrivacyPolicyActivity.kt
- *   iOS:     ios/ChiefMunch/Views/PrivacyPolicyView.swift
+ *   iOS:     ios/ChiefMunch/Views/PlusPaywallView.swift (LegalLinks — iOS links to these pages)
  */
 
 const UPDATED = "16 September 2026";
