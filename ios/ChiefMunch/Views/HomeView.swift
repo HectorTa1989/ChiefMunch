@@ -500,6 +500,11 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showPaywall) { PlusPaywallView().environment(storeManager) }
         .task {
+            #if DEBUG
+            if DemoData.reviewRequested, analyzingResultGroup == nil {
+                analyzingResultGroup = DemoData.reviewGroup()
+            }
+            #endif
             await loadHealthInsight()
             if emailSyncToken.isEmpty {
                 emailSyncToken = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
