@@ -94,12 +94,24 @@ async function fetchGeminiWithFallback(
     try {
       console.log(`Trying Gemini key ${i + 1}/${keys.length} for path: ${targetPath}`);
       const res = await fetch(targetUrl.toString(), fetchOptions);
-      
-      // If we get 429 (rate limit) or 5xx, try the next key
+
+      // Rate limited or provider trouble: try the next key.
       if (res.status === 429 || res.status >= 500) {
         console.warn(`Gemini key ${i + 1} failed with status ${res.status}. Trying next key...`);
         lastResponse = res;
         continue;
+      }
+      // Google reports a revoked or invalid key as 400 INVALID_ARGUMENT, which
+      // used to be returned as-is, stranding the request on a dead key.
+      if (res.status === 400 || res.status === 401 || res.status === 403) {
+        const body = await res.text();
+        if (/api[_ ]key not valid|API_KEY_INVALID|api key expired|PERMISSION_DENIED|unauthorized/i.test(body)) {
+          console.warn(`Gemini key ${i + 1} looks invalid (${res.status}). Trying next key...`);
+          lastResponse = new Response(body, { status: res.status, headers: res.headers });
+          continue;
+        }
+        // A genuine bad request: every key would fail it the same way.
+        return new Response(body, { status: res.status, headers: res.headers });
       }
       return res;
     } catch (e: any) {
@@ -118,7 +130,7 @@ export default {
   // ── 1. Email Handler (Processes forwarded receipts) ─────────────────
   async email(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext): Promise<void> {
     const recipient = message.to;
-    
+
     // Extract token from target email address: log+<syncToken>@chiefmunch.com (or similar)
     const match = recipient.match(/log\+([a-zA-Z0-9\-]+)@/);
     if (!match) {
@@ -216,7 +228,7 @@ ${rawText}
 
       if (parsedItems.length > 0) {
         const kvKey = `pending_${token}`;
-        
+
         // Fetch existing pending items
         const existingStr = await env.CHIEF_MUNCH_KV.get(kvKey);
         let itemsList = [];
@@ -247,7 +259,7 @@ ${rawText}
   // ── 2. HTTP Handler (Serves fetch requests from mobile app) ──────────
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
-    
+
     const corsHeaders = {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -395,7 +407,7 @@ ${rawText}
 
       const kvKey = `pending_${token}`;
       const itemsStr = await env.CHIEF_MUNCH_KV.get(kvKey);
-      
+
       if (!itemsStr) {
         return new Response(JSON.stringify([]), {
           headers: { ...corsHeaders, "Content-Type": "application/json" }

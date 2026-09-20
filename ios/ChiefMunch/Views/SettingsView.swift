@@ -389,6 +389,10 @@ private struct APIKeySheet: View {
                 }
             }
             .padding(.horizontal, 24)
+            Text("Stored in the iOS Keychain on this device only, never sent to ChiefMunch. Have more than one key? Separate them with commas and ChiefMunch moves to the next one when a key hits its rate limit.")
+                .font(.system(size: 12)).foregroundColor(textMuted)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
             HStack(spacing: 12) {
                 Button("Clear") {
                     AIProviderSettings.setAPIKey(nil, for: provider); key = ""; dismiss()

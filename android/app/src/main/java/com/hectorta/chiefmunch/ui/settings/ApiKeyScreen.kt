@@ -199,7 +199,9 @@ fun ApiKeyScreen(container: AppContainer, targetProvider: String? = null, onBack
 
             // Info text
             Text(
-                "Your key is stored encrypted on this device only. It is never sent to ChiefMunch servers.",
+                "Your key is stored encrypted on this device only. It is never sent to ChiefMunch servers.\n\n" +
+                    "Have more than one key? Paste them separated by commas and ChiefMunch " +
+                    "moves to the next one when a key hits its rate limit.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextMuted
             )

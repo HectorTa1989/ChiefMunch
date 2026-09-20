@@ -144,11 +144,17 @@ class ChatService(
                 ?.takeIf { it.isNotBlank() && (own.models.isEmpty() || it in own.models) }
                 ?: own.models.firstOrNull()
                 ?: "gemini-2.5-flash"
-            val (baseUrl, apiKey) = keyStore.resolveBaseUrlAndKey(own)
-            return when (own) {
-                AIProvider.ANTHROPIC -> callAnthropic(baseUrl, model, apiKey ?: error("No Anthropic key"), recent, systemPrompt)
-                AIProvider.GEMINI    -> callGemini(baseUrl, model, apiKey, recent, systemPrompt)
-                else                 -> callOpenAICompat(baseUrl, own, model, apiKey, recent, systemPrompt)
+            val (baseUrl, singleKey) = keyStore.resolveBaseUrlAndKey(own)
+            val keys = keyStore.apiKeys(own).ifEmpty { listOfNotNull(singleKey) }
+            if (keys.isEmpty()) {
+                return dispatchTo(own, baseUrl, model, null, recent, systemPrompt)
+            }
+            return withKeyRotation(
+                keys = keys,
+                startIndex = keyStore.preferredKeyIndex(own),
+                onKeyWorked = { keyStore.setPreferredKeyIndex(own, it) }
+            ) { key ->
+                dispatchTo(own, baseUrl, model, key, recent, systemPrompt)
             }
         }
 
@@ -167,6 +173,19 @@ class ChatService(
             android.util.Log.e("ChatService", "Primary coach route failed; trying fallback", e)
             fallback()
         }
+    }
+
+    private fun dispatchTo(
+        provider: AIProvider,
+        baseUrl: String,
+        model: String,
+        apiKey: String?,
+        msgs: List<ChatMessage>,
+        systemPrompt: String
+    ): String = when (provider) {
+        AIProvider.ANTHROPIC -> callAnthropic(baseUrl, model, apiKey ?: error("No Anthropic key"), msgs, systemPrompt)
+        AIProvider.GEMINI    -> callGemini(baseUrl, model, apiKey, msgs, systemPrompt)
+        else                 -> callOpenAICompat(baseUrl, provider, model, apiKey, msgs, systemPrompt)
     }
 
     private fun messagesToOpenAI(msgs: List<ChatMessage>, systemPrompt: String) = buildJsonArray {
@@ -252,7 +271,7 @@ class ChatService(
         if (resp.code == 402 && resp.request.url.host == ProxyAuthInterceptor.PROXY_HOST) {
             throw ServerQuotaException.fromBody(text)
         }
-        if (!resp.isSuccessful) error("Chat request failed ${resp.code}: $text")
+        if (!resp.isSuccessful) throw ProviderHttpException(resp.code, text)
         return text
     }
 
@@ -272,7 +291,7 @@ class ChatService(
         val resp = post(url, body.toString(), emptyMap())
         val responseElement = Json.parseToJsonElement(resp).jsonObject["response"]
             ?: error("Invalid Cloudflare AI response: missing response field")
-        
+
         return if (responseElement is JsonPrimitive) {
             responseElement.content
         } else {

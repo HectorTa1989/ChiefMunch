@@ -220,7 +220,7 @@ class FoodAnalysisService(
     ): List<FoodAnalysis> = entitlements.metered(AiRequestKind.SCAN, raisePaywall) {
         onProgress("Analyzing image...")
         val identifiedFoods = RAGService.identifyImageFoods(imageBytes, this@FoodAnalysisService)
-        
+
         onProgress("Querying databases...")
         val ragContext = if (identifiedFoods.isNotEmpty()) {
             RAGService.performRagFast(identifiedFoods, prefs)
@@ -234,7 +234,7 @@ class FoodAnalysisService(
         } else {
             FOOD_ANALYSIS_PROMPT
         }
-        
+
         val prompt = basePrompt + ragContext
         onProgress("Estimating macros...")
         val raw = callProvider(prompt, imageBytes)
@@ -264,7 +264,7 @@ class FoodAnalysisService(
     suspend fun syncOfflineQueue(foodRepository: com.hectorta.chiefmunch.data.FoodRepository) {
         val items = prefs.syncQueue.first()
         if (items.isEmpty()) return
-        
+
         val remaining = mutableListOf<com.hectorta.chiefmunch.models.SyncQueueItem>()
         for (item in items) {
             try {
@@ -353,12 +353,27 @@ class FoodAnalysisService(
         val resp = post(url, bodyBuilder.toString(), emptyMap())
         val responseElement = Json.parseToJsonElement(resp).jsonObject["response"]
             ?: error("Invalid Cloudflare AI response: missing response field")
-        
+
         return if (responseElement is JsonPrimitive) {
             responseElement.content
         } else {
             responseElement.toString()
         }
+    }
+
+    private suspend fun dispatchTo(
+        provider: AIProvider,
+        baseUrl: String,
+        model: String,
+        apiKey: String?,
+        prompt: String,
+        imageBytes: ByteArray?
+    ): String = when (provider) {
+        AIProvider.GEMINI    -> callGemini(baseUrl, model, apiKey, prompt, imageBytes)
+        AIProvider.ANTHROPIC -> callAnthropic(
+            baseUrl, model, apiKey ?: error("No Anthropic key"), prompt, imageBytes
+        )
+        else                 -> callOpenAICompatible(baseUrl, provider, model, apiKey, prompt, imageBytes)
     }
 
     private suspend fun callProvider(prompt: String, imageBytes: ByteArray?): String {
@@ -374,14 +389,22 @@ class FoodAnalysisService(
                 ?.takeIf { it.isNotBlank() && (own.models.isEmpty() || it in own.models) }
                 ?: own.models.firstOrNull()
                 ?: "gemini-2.5-flash"
-            val (baseUrl, apiKey) = keyStore.resolveBaseUrlAndKey(own)
-            android.util.Log.d("FoodAnalysisService", "BYOK: routing to ${own.name} / $model")
-            return when (own) {
-                AIProvider.GEMINI    -> callGemini(baseUrl, model, apiKey, prompt, imageBytes)
-                AIProvider.ANTHROPIC -> callAnthropic(
-                    baseUrl, model, apiKey ?: error("No Anthropic key"), prompt, imageBytes
-                )
-                else                 -> callOpenAICompatible(baseUrl, own, model, apiKey, prompt, imageBytes)
+            val (baseUrl, singleKey) = keyStore.resolveBaseUrlAndKey(own)
+            val keys = keyStore.apiKeys(own).ifEmpty { listOfNotNull(singleKey) }
+            android.util.Log.d(
+                "FoodAnalysisService",
+                "BYOK: routing to ${own.name} / $model (${keys.size} key(s))"
+            )
+            if (keys.isEmpty()) {
+                // Providers that need no key of their own, such as a local Ollama.
+                return dispatchTo(own, baseUrl, model, null, prompt, imageBytes)
+            }
+            return withKeyRotation(
+                keys = keys,
+                startIndex = keyStore.preferredKeyIndex(own),
+                onKeyWorked = { keyStore.setPreferredKeyIndex(own, it) }
+            ) { key ->
+                dispatchTo(own, baseUrl, model, key, prompt, imageBytes)
             }
         }
 
@@ -575,7 +598,7 @@ class FoodAnalysisService(
         val reqBuilder = Request.Builder().url(url).post(reqBody)
             .header("Content-Type", "application/json")
         extraHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
-        
+
         var attempt = 0
         val maxRetries = 3
         var lastErrorCode = 0
@@ -599,8 +622,10 @@ class FoodAnalysisService(
 
                 lastErrorCode = resp.code
                 lastErrorText = text
-                
-                if (resp.code == 503 || resp.code == 429 || resp.code >= 500) {
+
+                // While rotating keys, don't wait out a rate limit — the caller
+                // has another key to try.
+                if ((resp.code == 503 || resp.code == 429 || resp.code >= 500) && !isRotatingKeys()) {
                     attempt++
                     if (attempt <= maxRetries) {
                         val delayMs = 1000L * attempt
@@ -609,7 +634,7 @@ class FoodAnalysisService(
                         continue
                     }
                 }
-                error("AI request failed ${resp.code}: $text")
+                throw ProviderHttpException(resp.code, text)
             } catch (e: java.io.IOException) {
                 attempt++
                 if (attempt <= maxRetries) {
@@ -662,7 +687,7 @@ class FoodAnalysisService(
         } catch (e: Exception) {
             // Regex-based fallback parser for malformed or truncated JSON!
             android.util.Log.w("FoodAnalysisService", "Standard JSON parsing failed, trying regex fallback: ${e.message}")
-            
+
             val list = mutableListOf<FoodAnalysis>()
             // Find content inside { }
             val itemRegex = Regex("\\{[^}]*\\}")
@@ -671,7 +696,7 @@ class FoodAnalysisService(
                 val block = match.value
                 val name = Regex("\"name\"\\s*:\\s*\"([^\"]*)\"").find(block)?.groupValues?.get(1)
                 if (name == null || name.lowercase() == "food item name") continue // skip example templates
-                
+
                 val calories = Regex("\"calories\"\\s*:\\s*\"?(\\d+)\"?").find(block)?.groupValues?.get(1)?.toIntOrNull() ?: 0
                 val protein = Regex("\"protein\"\\s*:\\s*\"?([\\d.]+)\"?").find(block)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
                 val carbs = Regex("\"carbs\"\\s*:\\s*\"?([\\d.]+)\"?").find(block)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
@@ -682,7 +707,7 @@ class FoodAnalysisService(
                 val sodium = Regex("\"sodium\"\\s*:\\s*\"?([\\d.]+)\"?").find(block)?.groupValues?.get(1)?.toDoubleOrNull()
                 val servingSize = Regex("\"serving_size_grams\"\\s*:\\s*\"?([\\d.]+)\"?").find(block)?.groupValues?.get(1)?.toDoubleOrNull()
                 val confidence = Regex("\"confidence\"\\s*:\\s*\"?([\\d.]+)\"?").find(block)?.groupValues?.get(1)?.toDoubleOrNull()
-                
+
                 list.add(
                     FoodAnalysis(
                         name             = name,

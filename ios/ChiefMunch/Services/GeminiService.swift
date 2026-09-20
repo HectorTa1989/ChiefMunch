@@ -198,12 +198,21 @@ struct GeminiService {
                 ? selectedModel
                 : (own.models.first ?? selectedModel)
             let custom = UserDefaults.standard.string(forKey: "customBaseURL_\(own.rawValue)") ?? ""
-            return try await dispatch(
-                provider: own, model: model,
-                baseURL: custom.isEmpty ? own.baseURL : custom,
-                apiKey: AIProviderSettings.apiKey(for: own),
-                prompt: prompt, imageDataList: imageDataList
-            )
+            let baseURL = custom.isEmpty ? own.baseURL : custom
+            let keys = AIProviderSettings.apiKeys(for: own)
+            guard !keys.isEmpty else {
+                // Providers that need no key of their own, such as a local Ollama.
+                return try await dispatch(provider: own, model: model, baseURL: baseURL,
+                                          apiKey: nil, prompt: prompt, imageDataList: imageDataList)
+            }
+            return try await APIKeyRotation.withRotation(
+                keys: keys,
+                startIndex: AIProviderSettings.preferredKeyIndex(for: own),
+                onKeyWorked: { AIProviderSettings.setPreferredKeyIndex($0, for: own) }
+            ) { key in
+                try await dispatch(provider: own, model: model, baseURL: baseURL,
+                                   apiKey: key, prompt: prompt, imageDataList: imageDataList)
+            }
         }
 
         if useAdvancedAIWaterfall {
@@ -396,7 +405,10 @@ struct GeminiService {
                     if http.statusCode == 402 && ProxyAuth.isProxy(request.url) {
                         throw AnalysisError.serverQuotaExceeded(ProxyAuth.quotaCode(from: data))
                     }
-                    if http.statusCode == 503 || http.statusCode == 429 || http.statusCode >= 500 {
+                    // While rotating keys, don't wait out a rate limit — the
+                    // caller has another key to try.
+                    if (http.statusCode == 503 || http.statusCode == 429 || http.statusCode >= 500),
+                       !APIKeyRotation.isRotating {
                         attempt += 1
                         if attempt <= maxRetries {
                             let delaySeconds = Double(attempt)
@@ -719,15 +731,18 @@ class GeminiServiceInstance {
                 : (own.models.first ?? selectedModel)
             let custom = UserDefaults.standard.string(forKey: "customBaseURL_\(own.rawValue)") ?? ""
             let baseURL = custom.isEmpty ? own.baseURL : custom
-            let apiKey = AIProviderSettings.apiKey(for: own)
-            switch own {
-            case .gemini:
-                return try await callGeminiChat(baseURL: baseURL, model: model, apiKey: apiKey, messages: messages, system: systemPrompt)
-            case .anthropic:
-                guard let key = apiKey else { throw AnalysisError.noAPIKey }
-                return try await callAnthropicChat(baseURL: baseURL, model: model, apiKey: key, messages: messages, system: systemPrompt)
-            default:
-                return try await callOpenAIChat(baseURL: baseURL, model: model, apiKey: apiKey, messages: messages, system: systemPrompt)
+            let keys = AIProviderSettings.apiKeys(for: own)
+            guard !keys.isEmpty else {
+                return try await dispatchChat(provider: own, baseURL: baseURL, model: model,
+                                              apiKey: nil, messages: messages, system: systemPrompt)
+            }
+            return try await APIKeyRotation.withRotation(
+                keys: keys,
+                startIndex: AIProviderSettings.preferredKeyIndex(for: own),
+                onKeyWorked: { AIProviderSettings.setPreferredKeyIndex($0, for: own) }
+            ) { key in
+                try await dispatchChat(provider: own, baseURL: baseURL, model: model,
+                                       apiKey: key, messages: messages, system: systemPrompt)
             }
         }
 
@@ -748,6 +763,21 @@ class GeminiServiceInstance {
         } catch {
             print("Coach Chat: primary route failed (\(error)). Trying fallback.")
             return try await (plus ? cloudflare : gemini)()
+        }
+    }
+
+    private func dispatchChat(
+        provider: AIProvider, baseURL: String, model: String, apiKey: String?,
+        messages: [ChatMessage], system: String
+    ) async throws -> String {
+        switch provider {
+        case .gemini:
+            return try await callGeminiChat(baseURL: baseURL, model: model, apiKey: apiKey, messages: messages, system: system)
+        case .anthropic:
+            guard let key = apiKey else { throw AnalysisError.noAPIKey }
+            return try await callAnthropicChat(baseURL: baseURL, model: model, apiKey: key, messages: messages, system: system)
+        default:
+            return try await callOpenAIChat(baseURL: baseURL, model: model, apiKey: apiKey, messages: messages, system: system)
         }
     }
 
@@ -830,7 +860,10 @@ class GeminiServiceInstance {
                     if http.statusCode == 402 && ProxyAuth.isProxy(request.url) {
                         throw AnalysisError.serverQuotaExceeded(ProxyAuth.quotaCode(from: data))
                     }
-                    if http.statusCode == 503 || http.statusCode == 429 || http.statusCode >= 500 {
+                    // While rotating keys, don't wait out a rate limit — the
+                    // caller has another key to try.
+                    if (http.statusCode == 503 || http.statusCode == 429 || http.statusCode >= 500),
+                       !APIKeyRotation.isRotating {
                         attempt += 1
                         if attempt <= maxRetries {
                             let delaySeconds = Double(attempt)
