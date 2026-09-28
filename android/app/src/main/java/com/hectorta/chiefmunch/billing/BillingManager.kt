@@ -36,7 +36,8 @@ enum class BillingMode {
     UNAVAILABLE
 }
 
-enum class PlanPeriod { YEARLY, MONTHLY, WEEKLY, OTHER }
+/** Also the paywall's display order: best value first. */
+enum class PlanPeriod { YEARLY, LIFETIME, MONTHLY, WEEKLY, OTHER }
 
 /** One purchasable plan, as shown on the paywall. */
 data class ChiefMunchProduct(
@@ -60,7 +61,8 @@ data class ChiefMunchProduct(
  * Application-scoped purchases facade and the single source of truth for
  * entitlement state.
  *
- * Entitlement ID: "plus". Plans come from the RevenueCat *current* offering.
+ * Entitlement: "plus" or "chiefmunch_pro" — see [ENTITLEMENT_IDS]. Plans come
+ * from the RevenueCat *current* offering.
  *
  * Lives in [com.hectorta.chiefmunch.AppContainer] rather than a ViewModel
  * because non-UI code needs it too: [EntitlementGate] meters AI usage by tier
@@ -69,10 +71,65 @@ data class ChiefMunchProduct(
 class BillingManager(context: Context) {
 
     companion object {
-        const val ENTITLEMENT_PLUS = "plus"
+        /**
+         * Entitlement identifiers that mean "this user has Plus".
+         *
+         * "plus" is the original cross-platform one; "chiefmunch_pro" is what the
+         * dashboard's setup flow suggests. Accepting either means the app works
+         * with whichever the dashboard actually serves, without a new release.
+         * iOS (`RevenueCatConfig`) and the AI proxy (`metering.ts`) accept the
+         * same pair — change all three together.
+         */
+        val ENTITLEMENT_IDS = listOf("plus", "chiefmunch_pro")
         private const val TEST_STORE_PREFS = "chiefmunch_test_store"
         private const val TEST_STORE_ACTIVE = "plusActive"
         private const val TEST_STORE_PLAN = "plusPlan"
+
+        // ── Plan naming (pure; unit-tested in BillingPlanTest) ───────────
+
+        fun titleFor(period: PlanPeriod, fallback: String) = when (period) {
+            PlanPeriod.YEARLY   -> "Yearly"
+            PlanPeriod.LIFETIME -> "Lifetime"
+            PlanPeriod.MONTHLY  -> "Monthly"
+            PlanPeriod.WEEKLY   -> "Weekly"
+            PlanPeriod.OTHER    -> fallback
+        }
+
+        /**
+         * Price as shown on the plan row. A one-off purchase has no period to
+         * divide by, so it must not read "$99.99 / period".
+         */
+        fun detailFor(price: String, period: PlanPeriod) = when (period) {
+            PlanPeriod.LIFETIME -> "$price once"
+            PlanPeriod.OTHER    -> price
+            else                -> "$price / ${periodNoun(period)}"
+        }
+
+        fun badgeFor(period: PlanPeriod) = when (period) {
+            PlanPeriod.YEARLY   -> "Best Value"
+            PlanPeriod.LIFETIME -> "One-time"
+            else                -> null
+        }
+
+        fun periodNoun(period: PlanPeriod) = when (period) {
+            PlanPeriod.YEARLY   -> "year"
+            PlanPeriod.LIFETIME -> "lifetime"
+            PlanPeriod.MONTHLY  -> "month"
+            PlanPeriod.WEEKLY   -> "week"
+            PlanPeriod.OTHER    -> "period"
+        }
+
+        /** Best-effort plan title from a store product ID such as "chiefmunch_plus:yearly". */
+        fun titleForProductId(id: String): String? {
+            val lower = id.lowercase()
+            return when {
+                "lifetime" in lower || "forever" in lower -> "Lifetime"
+                "year" in lower || "annual" in lower      -> "Yearly"
+                "month" in lower                          -> "Monthly"
+                "week" in lower                           -> "Weekly"
+                else                                      -> null
+            }
+        }
     }
 
     private val testStorePrefs = context.applicationContext
@@ -145,9 +202,10 @@ class BillingManager(context: Context) {
 
     /** Called by RevenueCat's own paywall and Customer Center after they change state. */
     fun applyCustomerInfo(info: CustomerInfo) {
-        val entitlement = info.entitlements[ENTITLEMENT_PLUS]
-        _isSubscribed.value = entitlement?.isActive == true
-        _activePlan.value = entitlement?.takeIf { it.isActive }?.productIdentifier?.let(::titleForProductId)
+        val entitlement = ENTITLEMENT_IDS
+            .firstNotNullOfOrNull { id -> info.entitlements[id]?.takeIf { it.isActive } }
+        _isSubscribed.value = entitlement != null
+        _activePlan.value = entitlement?.productIdentifier?.let(::titleForProductId)
     }
 
     // ── Offerings ────────────────────────────────────────────────────────
@@ -170,11 +228,12 @@ class BillingManager(context: Context) {
         val period = when (pkg.packageType) {
             PackageType.ANNUAL  -> PlanPeriod.YEARLY
             PackageType.MONTHLY -> PlanPeriod.MONTHLY
-            PackageType.WEEKLY  -> PlanPeriod.WEEKLY
-            else                -> periodFrom(product.period)
+            PackageType.WEEKLY   -> PlanPeriod.WEEKLY
+            PackageType.LIFETIME -> PlanPeriod.LIFETIME
+            else                 -> periodFrom(product.period)
         }
         val price = product.price.formatted
-        val detail = "$price / ${periodNoun(period)}"
+        val detail = detailFor(price, period)
 
         val option = product.defaultOption
         val offerTerms = option?.freePhase?.let { free ->
@@ -189,7 +248,7 @@ class BillingManager(context: Context) {
             title        = titleFor(period, product.title),
             displayPrice = price,
             detail       = detail,
-            badge        = if (period == PlanPeriod.YEARLY) "Best Value" else null,
+            badge        = badgeFor(period),
             offerTerms   = offerTerms,
             rcPackage    = pkg
         )
@@ -280,20 +339,6 @@ class BillingManager(context: Context) {
         else              -> PlanPeriod.OTHER
     }
 
-    private fun titleFor(period: PlanPeriod, fallback: String) = when (period) {
-        PlanPeriod.YEARLY  -> "Yearly"
-        PlanPeriod.MONTHLY -> "Monthly"
-        PlanPeriod.WEEKLY  -> "Weekly"
-        PlanPeriod.OTHER   -> fallback
-    }
-
-    private fun periodNoun(period: PlanPeriod) = when (period) {
-        PlanPeriod.YEARLY  -> "year"
-        PlanPeriod.MONTHLY -> "month"
-        PlanPeriod.WEEKLY  -> "week"
-        PlanPeriod.OTHER   -> "period"
-    }
-
     /** "7-day", "1-month", "2-week" — for trial and intro offer terms. */
     private fun describe(period: Period): String {
         val unit = when (period.unit) {
@@ -306,14 +351,4 @@ class BillingManager(context: Context) {
         return "${period.value}-$unit"
     }
 
-    /** Best-effort plan title from a store product ID such as "chiefmunch_plus:yearly". */
-    private fun titleForProductId(id: String): String? {
-        val lower = id.lowercase()
-        return when {
-            "year" in lower || "annual" in lower -> "Yearly"
-            "month" in lower                     -> "Monthly"
-            "week" in lower                      -> "Weekly"
-            else                                 -> null
-        }
-    }
 }

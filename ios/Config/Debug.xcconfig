@@ -1,0 +1,11 @@
+// Debug-only build settings.
+//
+// The RevenueCat Test Store simulates purchases with no App Store Connect
+// product setup, so the paywall, entitlement and Customer Center flows can be
+// exercised before Apple approves anything. Its keys are debug-only: the SDK
+// deliberately crashes if one reaches a release build (TestFlight included),
+// which is why this lives here and not in App.xcconfig.
+
+#include "App.xcconfig"
+
+REVENUECAT_TEST_API_KEY = test_scHaHAGbiKshnxMvaHAbwNWkykj

@@ -3,10 +3,13 @@
 //
 // Subscription state for ChiefMunch Plus.
 //
-// Release builds: RevenueCat only. With no RevenueCat key in the build,
-// subscriptions are unavailable and the app runs on the free tier + BYOK.
-// Debug builds without a key fall back to StoreKit so the flow can be tried
-// in Xcode against Products.storekit.
+// Release builds: RevenueCat with the App Store key only. With no such key in
+// the build, subscriptions are unavailable and the app runs on the free tier
+// + BYOK.
+//
+// Debug builds fall back, in order, to the RevenueCat Test Store key (real
+// SDK, simulated purchases, no App Store Connect setup needed) and then to
+// StoreKit against Products.storekit.
 //
 // AI usage limits live in AIQuota (Services/AIAccess.swift), not here.
 
@@ -18,16 +21,50 @@ import RevenueCat
 
 enum RevenueCatConfig {
     static let appleAPIKeyInfoKey = "RevenueCatAppleAPIKey"
-    static let entitlementID      = "plus"
+    static let testAPIKeyInfoKey  = "RevenueCatTestAPIKey"
+
+    /// Entitlement identifiers that mean "this user has Plus".
+    ///
+    /// `plus` is the original cross-platform one; `chiefmunch_pro` is what the
+    /// dashboard's setup flow suggests. Accepting either means the app works
+    /// with whichever the dashboard actually serves, without needing a release.
+    /// Android (`BillingManager.kt`) and the AI proxy (`metering.ts`) accept the
+    /// same pair — change all three together.
+    static let entitlementIDs = ["plus", "chiefmunch_pro"]
+
+    /// Test Store keys simulate purchases with no App Store Connect setup. They
+    /// are debug-only: the SDK crashes on purpose if one reaches a release
+    /// build, TestFlight included.
+    static func isTestStoreKey(_ key: String) -> Bool { key.hasPrefix("test_") }
 
     private static var didConfigure = false
 
-    static var apiKey: String? {
-        let raw     = (Bundle.main.object(forInfoDictionaryKey: appleAPIKeyInfoKey) as? String) ?? ""
+    private static func infoString(_ key: String) -> String? {
+        let raw     = (Bundle.main.object(forInfoDictionaryKey: key) as? String) ?? ""
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.contains("$(") else { return nil }
         return trimmed
     }
+
+    /// UI tests run offline and assert on our own paywall, so they get no store
+    /// rather than whatever the dashboard happens to serve that day.
+    private static var isUITesting: Bool {
+        ProcessInfo.processInfo.arguments.contains("--ui-testing")
+    }
+
+    static var apiKey: String? {
+        #if DEBUG
+        if isUITesting { return nil }
+        // Falls back to the Test Store until an App Store key exists.
+        return infoString(appleAPIKeyInfoKey) ?? infoString(testAPIKeyInfoKey)
+        #else
+        guard let live = infoString(appleAPIKeyInfoKey), !isTestStoreKey(live) else { return nil }
+        return live
+        #endif
+    }
+
+    /// True when purchases are simulated rather than bought from Apple.
+    static var isTestStore: Bool { apiKey.map(isTestStoreKey) ?? false }
 
     static var isConfigured: Bool { didConfigure }
 
@@ -41,12 +78,21 @@ enum RevenueCatConfig {
         Purchases.configure(withAPIKey: apiKey, appUserID: AIAccessSettings.installID)
         didConfigure = true
     }
+
+    /// The Plus entitlement, when any of the accepted identifiers is active.
+    static func activeEntitlement(in info: CustomerInfo) -> EntitlementInfo? {
+        for id in entitlementIDs {
+            if let entitlement = info.entitlements[id], entitlement.isActive { return entitlement }
+        }
+        return nil
+    }
 }
 
 // MARK: - Product model
 
+/// Also the display order on the paywall: best value first.
 enum PlanPeriod: Int {
-    case yearly, monthly, weekly, other
+    case yearly, lifetime, monthly, weekly, other
 }
 
 struct PlusProduct: Identifiable {
@@ -81,11 +127,12 @@ class StoreManager {
     }
 
     // Product IDs — must match App Store Connect + RevenueCat dashboard
-    static let weeklyID  = "chiefmunch.plus.weekly"
-    static let monthlyID = "chiefmunch.plus.monthly"
-    static let yearlyID  = "chiefmunch.plus.yearly"
+    static let weeklyID   = "chiefmunch.plus.weekly"
+    static let monthlyID  = "chiefmunch.plus.monthly"
+    static let yearlyID   = "chiefmunch.plus.yearly"
+    static let lifetimeID = "chiefmunch.plus.lifetime"
 
-    private static let allProductIDs: Set<String> = [weeklyID, monthlyID, yearlyID]
+    private static let allProductIDs: Set<String> = [weeklyID, monthlyID, yearlyID, lifetimeID]
 
     // MARK: State
 
@@ -166,12 +213,13 @@ class StoreManager {
                 let sp = pkg.storeProduct
                 let period: PlanPeriod
                 switch pkg.packageType {
-                case .annual:  period = .yearly
-                case .monthly: period = .monthly
-                case .weekly:  period = .weekly
-                default:       period = Self.period(forProductID: sp.productIdentifier)
+                case .annual:   period = .yearly
+                case .monthly:  period = .monthly
+                case .weekly:   period = .weekly
+                case .lifetime: period = .lifetime
+                default:        period = Self.period(forProductID: sp.productIdentifier)
                 }
-                let detail = "\(sp.localizedPriceString) / \(Self.noun(period))"
+                let detail = Self.detail(price: sp.localizedPriceString, period: period)
                 var terms: String?
                 if let intro = sp.introductoryDiscount {
                     let length = Self.describe(intro.subscriptionPeriod)
@@ -188,7 +236,7 @@ class StoreManager {
                     title: Self.title(period, fallback: sp.localizedTitle),
                     displayPrice: sp.localizedPriceString,
                     detail: detail,
-                    badge: period == .yearly ? "Best Value" : nil,
+                    badge: Self.badge(period),
                     offerTerms: terms,
                     source: .revenueCat(pkg)
                 )
@@ -203,7 +251,7 @@ class StoreManager {
             let skProducts = try await Product.products(for: Self.allProductIDs)
             products = skProducts.map { sk in
                 let period = Self.period(forProductID: sk.id)
-                let detail = "\(sk.displayPrice) / \(Self.noun(period))"
+                let detail = Self.detail(price: sk.displayPrice, period: period)
                 var terms: String?
                 if let intro = sk.subscription?.introductoryOffer, intro.paymentMode == .freeTrial {
                     terms = "\(intro.period.value)-\(Self.unitNoun(intro.period.unit)) free trial, then \(detail)"
@@ -215,7 +263,7 @@ class StoreManager {
                     title: Self.title(period, fallback: sk.displayName),
                     displayPrice: sk.displayPrice,
                     detail: detail,
-                    badge: period == .yearly ? "Best Value" : nil,
+                    badge: Self.badge(period),
                     offerTerms: terms,
                     source: .storeKit(sk)
                 )
@@ -252,7 +300,7 @@ class StoreManager {
 
     /// Called by RevenueCat's paywall and Customer Center callbacks too.
     func apply(_ info: CustomerInfo) {
-        guard let entitlement = info.entitlements[RevenueCatConfig.entitlementID], entitlement.isActive else {
+        guard let entitlement = RevenueCatConfig.activeEntitlement(in: info) else {
             isSubscribed = false
             activePlanTitle = nil
             return
@@ -312,29 +360,50 @@ class StoreManager {
 
     // MARK: Helpers
 
-    private static func period(forProductID id: String) -> PlanPeriod {
+    static func period(forProductID id: String) -> PlanPeriod {
         let lower = id.lowercased()
+        if lower.contains("lifetime") || lower.contains("forever") { return .lifetime }
         if lower.contains("year") || lower.contains("annual") { return .yearly }
         if lower.contains("month") { return .monthly }
         if lower.contains("week")  { return .weekly }
         return .other
     }
 
-    private static func title(_ period: PlanPeriod, fallback: String) -> String {
+    static func title(_ period: PlanPeriod, fallback: String) -> String {
         switch period {
-        case .yearly:  return "Yearly"
-        case .monthly: return "Monthly"
-        case .weekly:  return "Weekly"
-        case .other:   return fallback
+        case .yearly:   return "Yearly"
+        case .lifetime: return "Lifetime"
+        case .monthly:  return "Monthly"
+        case .weekly:   return "Weekly"
+        case .other:    return fallback
         }
     }
 
-    private static func noun(_ period: PlanPeriod) -> String {
+    /// Price as shown on the plan row. A lifetime purchase has no period to
+    /// divide by, so it must not read "$99.99 / period".
+    static func detail(price: String, period: PlanPeriod) -> String {
         switch period {
-        case .yearly:  return "year"
-        case .monthly: return "month"
-        case .weekly:  return "week"
-        case .other:   return "period"
+        case .lifetime: return "\(price) once"
+        case .other:    return price
+        default:        return "\(price) / \(noun(period))"
+        }
+    }
+
+    static func badge(_ period: PlanPeriod) -> String? {
+        switch period {
+        case .yearly:   return "Best Value"
+        case .lifetime: return "One-time"
+        default:        return nil
+        }
+    }
+
+    static func noun(_ period: PlanPeriod) -> String {
+        switch period {
+        case .yearly:   return "year"
+        case .lifetime: return "lifetime"
+        case .monthly:  return "month"
+        case .weekly:   return "week"
+        case .other:    return "period"
         }
     }
 

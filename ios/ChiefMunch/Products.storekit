@@ -1,6 +1,22 @@
 {
   "identifier" : "chiefmunch_storekit_config",
-  "nonConsumableProducts" : [],
+  "nonConsumableProducts" : [
+    {
+      "displayPrice" : "99.99",
+      "familyShareable" : false,
+      "internalID" : "chiefmunch.plus.lifetime",
+      "localizations" : [
+        {
+          "description" : "One-time purchase of ChiefMunch Plus",
+          "displayName" : "Lifetime",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "chiefmunch.plus.lifetime",
+      "referenceName" : "ChiefMunch Plus Lifetime",
+      "type" : "NonConsumable"
+    }
+  ],
   "nonRenewingSubscriptionProducts" : [],
   "products" : [],
   "settings" : {

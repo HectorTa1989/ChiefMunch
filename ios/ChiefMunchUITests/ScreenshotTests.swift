@@ -16,7 +16,8 @@ final class ScreenshotTests: XCTestCase {
 
     private func launch(_ arguments: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = arguments
+        // --ui-testing keeps the app off the live store; see RevenueCatConfig.
+        app.launchArguments = ["--ui-testing"] + arguments
         if let photo = Bundle(for: ScreenshotTests.self).path(forResource: "demo-meal", ofType: "jpg") {
             app.launchEnvironment["DEMO_MEAL_PHOTO"] = photo
         }

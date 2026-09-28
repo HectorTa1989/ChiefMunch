@@ -65,6 +65,13 @@ struct PlusPaywallView: View {
 struct PaywallFooterLinks: View {
     var body: some View {
         VStack(spacing: 6) {
+            #if DEBUG
+            if RevenueCatConfig.isTestStore {
+                Text("RevenueCat Test Store — purchases here are simulated.")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.orange)
+            }
+            #endif
             Text("Already pay for an AI provider? You can add your own API key in Settings instead of subscribing.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)

@@ -40,16 +40,28 @@ Check:
 ## 2. RevenueCat
 
 1. Create a project **ChiefMunch**.
-2. **Entitlement** — identifier **exact:** `plus`.
+2. **Entitlement** — identifier `plus` or `chiefmunch_pro`. Both apps and the Worker accept either (`RevenueCatConfig.entitlementIDs`, `BillingManager.ENTITLEMENT_IDS`, `ENTITLEMENT_IDS` in `metering.ts`); use one, not both, and attach every product to it.
 3. **Apps** — add the Google Play app (package `com.hectorta.chiefmunch`) and the App Store app (bundle ID `com.hectorta.chiefmunch`).
 4. **Products** (after the store products exist, steps 3.4 and 4.3) — import them and attach both to `plus`.
-5. **Offering** — identifier `default`, mark it **Current**, add packages `$rc_annual` and `$rc_monthly` with the Play and App Store products.
+5. **Offering** — identifier `default`, mark it **Current**, add packages `$rc_annual` and `$rc_monthly` with the Play and App Store products. `$rc_lifetime` is supported by both apps if you ever sell a one-off; it shows as "Lifetime · $x once" rather than a per-period price.
 6. **Paywall** — design one for the `default` offering (Paywalls editor). The apps render it automatically when RevenueCat is configured. Include price, billing period and trial terms (the templates do), and add Terms/Privacy links in the footer.
 7. **Customer Center** — enable and configure it in the RevenueCat dashboard. Both apps open it from Settings → ChiefMunch Plus when subscribed.
 8. **API keys** (Project settings → API keys):
    - Google public key `goog_...` → `android/local.properties`: `revenueCatGoogleKey=goog_...`
    - Apple public key `appl_...` → `ios/Config/Secrets.xcconfig` and GitHub secret `REVENUECAT_APPLE_API_KEY`
    - Secret key `sk_...` → Worker secret `REVENUECAT_SECRET_KEY` (step 1). **Never** put it in an app.
+   - Test Store key `test_...` → already in `ios/Config/Debug.xcconfig`. Replace it if you recreate the project.
+
+### 2.1 Test Store (before Apple and Google approve anything)
+
+The RevenueCat Test Store simulates purchases with no store product setup, so the paywall, the entitlement gate and the Customer Center can all be exercised now:
+
+- iOS debug builds use it automatically when there is no `appl_` key (`ios/Config/Debug.xcconfig` → `REVENUECAT_TEST_API_KEY`). The paywall footer says "Test Store — purchases here are simulated".
+- **Debug builds only.** The SDK crashes on purpose if a `test_` key reaches a release build, TestFlight included, so it is never set in `Release.xcconfig`, and `RevenueCatConfig.apiKey` ignores `test_` keys in release regardless.
+- UI tests pass `--ui-testing`, which skips the store entirely, so screenshots and smoke tests stay offline and deterministic.
+- Test subscriptions renew on an accelerated clock (a month renews about every 5 minutes, up to 5 times, then cancels).
+- In the dashboard, create Test Store products, attach them to the entitlement and add them to the `default` offering — otherwise the paywall loads with no plans.
+- Android keeps its own debug test store (`BillingMode.DEBUG_TEST_STORE`); it does not need this key.
 
 ---
 
@@ -134,6 +146,8 @@ Apple Developer → Identifiers → App ID `com.hectorta.chiefmunch` with the **
 Subscription group **ChiefMunch Plus**, products (**exact** IDs, already used by the app's StoreKit fallback):
 - `chiefmunch.plus.yearly` — 1 year, $59.99, introductory offer 1-week free trial
 - `chiefmunch.plus.monthly` — 1 month, $9.99
+
+Optional, only if you decide to sell a one-off: a **non-consumable** `chiefmunch.plus.lifetime` (the app's StoreKit fallback and paywall already handle it; in RevenueCat put it in the `$rc_lifetime` package).
 
 Each needs a display name, description and review screenshot. Then RevenueCat → App Store app → upload the **In-App Purchase Key** (.p8) so RevenueCat can validate StoreKit 2 transactions.
 

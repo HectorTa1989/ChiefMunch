@@ -29,7 +29,7 @@ final class SmokeTests: XCTestCase {
     /// rather than fabricated reviews.
     func testOnboardingShowsPromiseNotFakeReviews() {
         let app = XCUIApplication()
-        app.launchArguments = ["--reset-onboarding"]
+        app.launchArguments = ["--ui-testing", "--reset-onboarding"]
         app.launch()
 
         let getStarted = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Get Started'")).firstMatch
@@ -46,7 +46,7 @@ final class SmokeTests: XCTestCase {
     /// The floating tab bar used to cover the Coach input, so nobody could type.
     func testCoachInputIsReachable() {
         let app = XCUIApplication()
-        app.launchArguments = ["-hasCompletedOnboarding", "YES"]
+        app.launchArguments = ["--ui-testing", "-hasCompletedOnboarding", "YES"]
         app.launch()
 
         let coachTab = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Coach'")).firstMatch
@@ -70,7 +70,7 @@ final class SmokeTests: XCTestCase {
     func testSettingsOpensPaywall() {
         let app = XCUIApplication()
         // UserDefaults argument domain: @AppStorage reads this as completed onboarding.
-        app.launchArguments = ["-hasCompletedOnboarding", "YES"]
+        app.launchArguments = ["--ui-testing", "-hasCompletedOnboarding", "YES"]
         app.launch()
 
         // Tab buttons combine the icon and title into one label.

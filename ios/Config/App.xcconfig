@@ -4,6 +4,9 @@
 // fresh checkout and CI still build). CI overrides them on the command line.
 
 REVENUECAT_APPLE_API_KEY =
+// Set only by Debug.xcconfig. A RevenueCat Test Store key (test_...) makes the
+// SDK crash on purpose in a release build, so this must stay empty here.
+REVENUECAT_TEST_API_KEY =
 DEVELOPMENT_TEAM =
 SUPPORT_EMAIL =
 

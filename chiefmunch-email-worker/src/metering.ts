@@ -45,7 +45,11 @@ export type MeterOutcome =
   | { allowed: true; tier: Tier; ticket: MeterTicket }
   | { allowed: false; response: Response };
 
-const ENTITLEMENT_ID = "plus";
+// Entitlement identifiers that mean Plus. "plus" is the original
+// cross-platform one; "chiefmunch_pro" is what the RevenueCat dashboard's setup
+// flow suggests. The apps accept the same pair (StoreManager.swift,
+// BillingManager.kt) — change all three together.
+const ENTITLEMENT_IDS = ["plus", "chiefmunch_pro"];
 const SHARD_COUNT = 8;
 
 // RevenueCat anonymous IDs look like "$RCAnonymousID:<32 hex>"; install IDs are UUIDs.
@@ -131,19 +135,20 @@ async function fetchPlusFromRevenueCat(secretKey: string, userId: string): Promi
 
   // The entitlements dictionary includes *expired* entitlements too, so
   // presence alone means nothing — the dates decide.
-  const ent = body.subscriber?.entitlements?.[ENTITLEMENT_ID];
-  if (!ent) return false;
-
   const now = Date.now();
-  if (ent.expires_date === null) return true; // lifetime / non-expiring
-  if (typeof ent.expires_date === "string" && Date.parse(ent.expires_date) > now) return true;
-  if (
-    typeof ent.grace_period_expires_date === "string" &&
-    Date.parse(ent.grace_period_expires_date) > now
-  ) {
-    return true; // billing issue, but still inside the store's grace period
-  }
-  return false;
+  return ENTITLEMENT_IDS.some((id) => {
+    const ent = body.subscriber?.entitlements?.[id];
+    if (!ent) return false;
+    if (ent.expires_date === null) return true; // lifetime / non-expiring
+    if (typeof ent.expires_date === "string" && Date.parse(ent.expires_date) > now) return true;
+    if (
+      typeof ent.grace_period_expires_date === "string" &&
+      Date.parse(ent.grace_period_expires_date) > now
+    ) {
+      return true; // billing issue, but still inside the store's grace period
+    }
+    return false;
+  });
 }
 
 async function isPlus(

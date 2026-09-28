@@ -1,0 +1,4 @@
+// Release build settings. Only the App Store key (appl_...) is allowed here;
+// see Debug.xcconfig for why the Test Store key never is.
+
+#include "App.xcconfig"
