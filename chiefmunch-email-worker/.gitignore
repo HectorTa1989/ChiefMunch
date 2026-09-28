@@ -1,2 +1,6 @@
 # Wrangler build artifacts
 .wrangler/
+
+# Dependencies and local secrets
+node_modules/
+.dev.vars

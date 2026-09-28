@@ -18,6 +18,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.hectorta.chiefmunch.AppContainer
+import com.hectorta.chiefmunch.billing.AiRequestKind
+import com.hectorta.chiefmunch.billing.EntitlementGate
 import com.hectorta.chiefmunch.ui.theme.*
 
 @Composable
@@ -43,6 +45,28 @@ fun SettingsScreen(container: AppContainer, nav: NavController) {
                 fontWeight = FontWeight.ExtraBold, color = TextPrimary
             ),
             modifier = Modifier.padding(start = 20.dp, top = 56.dp, end = 20.dp, bottom = 20.dp)
+        )
+
+        // ── Plan
+        SectionLabel("Plan")
+        val isPlus by container.billing.isSubscribed.collectAsState()
+        val activePlan by container.billing.activePlan.collectAsState()
+        val planSubtitle by produceState(initialValue = "", isPlus, activePlan, state.apiKeyStatus) {
+            value = when {
+                isPlus -> listOfNotNull(activePlan, "Manage or cancel").joinToString(" · ")
+                container.entitlements.hasOwnCredentials() ->
+                    "Your own API key · unlimited and free"
+                else -> {
+                    val left = container.entitlements.remaining(AiRequestKind.SCAN) ?: 0
+                    "$left of ${EntitlementGate.FREE_SCANS_PER_DAY} free scans left today"
+                }
+            }
+        }
+        SettingRow(
+            icon = Icons.Outlined.Star,
+            title = if (isPlus) "ChiefMunch Plus" else "Upgrade to Plus",
+            subtitle = planSubtitle,
+            onClick = { nav.navigate(if (isPlus) "manage_subscription" else "paywall") }
         )
 
         // ── Profile section

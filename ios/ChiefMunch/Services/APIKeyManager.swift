@@ -108,6 +108,21 @@ enum AIProviderSettings {
         return nil
     }
 
+    /// Every key stored for `provider`. Users may enter several (comma, semicolon
+    /// or newline separated) so the app can fall back when one is rate-limited.
+    static func apiKeys(for provider: AIProvider) -> [String] {
+        APIKeyRotation.split(KeychainHelper.load(key: "apikey_\(provider.rawValue)"))
+    }
+
+    /// Index of the key that worked last, so a spent key isn't retried first every time.
+    static func preferredKeyIndex(for provider: AIProvider) -> Int {
+        UserDefaults.standard.integer(forKey: "keyIndex_\(provider.rawValue)")
+    }
+
+    static func setPreferredKeyIndex(_ index: Int, for provider: AIProvider) {
+        UserDefaults.standard.set(index, forKey: "keyIndex_\(provider.rawValue)")
+    }
+
     static func setAPIKey(_ key: String?, for provider: AIProvider, isUserProvided: Bool = true) {
         let k = "apikey_\(provider.rawValue)"
         let userKeyFlag = "isUserAPIKey_\(provider.rawValue)"

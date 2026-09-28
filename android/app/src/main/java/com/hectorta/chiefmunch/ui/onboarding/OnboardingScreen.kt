@@ -99,7 +99,7 @@ fun OnboardingScreen(container: AppContainer, onComplete: () -> Unit) {
             AnimatedContent(targetState = state.step, label = "step") { step ->
                 when (step) {
                     0 -> WelcomeStep(onNext = vm::nextStep)
-                    1 -> RatingStep(onNext = vm::nextStep, onBack = vm::prevStep)
+                    1 -> PromiseStep(onNext = vm::nextStep, onBack = vm::prevStep)
                     2 -> HeightWeightStep(state = state, vm = vm, onNext = vm::nextStep, onBack = vm::prevStep)
                     3 -> ActivityStep(state = state, vm = vm, onNext = vm::nextStep, onBack = vm::prevStep)
                     4 -> GoalStep(state = state, vm = vm, onNext = vm::nextStep, onBack = vm::prevStep)
@@ -107,14 +107,8 @@ fun OnboardingScreen(container: AppContainer, onComplete: () -> Unit) {
                     6 -> ChooseYourLookStep(state = state, vm = vm, onNext = vm::nextStep, onBack = vm::prevStep)
                     7 -> ApiKeyStep(
                         state = state, vm = vm,
-                        onComplete = {
-                            vm.save()
-                            onComplete()
-                        },
-                        onSkip = {
-                            vm.save()
-                            onComplete()
-                        },
+                        onComplete = { vm.save(onComplete) },
+                        onSkip = { vm.save(onComplete) },
                         onBack = vm::prevStep
                     )
                 }
@@ -210,22 +204,21 @@ private fun WelcomeStep(onNext: () -> Unit) {
     }
 }
 
-// ── Step 1: Give us a rating (Social Proof) ──────────────────
+// ── Step 1: Our promise ──────────────────────────────────────
+//
+// This slot used to show five-star testimonials from named people and a
+// "+ 50,000 people" claim. None of it was real, which breaks Google Play's
+// misrepresentation policy and App Store review. It now states what the app
+// actually commits to.
 
 @Composable
-private fun RatingStep(onNext: () -> Unit, onBack: () -> Unit) {
+private fun PromiseStep(onNext: () -> Unit, onBack: () -> Unit) {
     val colors = LocalOnboardingColors.current
-    val BgBase = colors.bgBase
     val BgSurface = colors.bgSurface
-    val BgSurface2 = colors.bgSurface2
-    val BgSurface3 = colors.bgSurface3
     val BgOverlay = colors.bgOverlay
     val TextPrimary = colors.textPrimary
     val TextSecondary = colors.textSecondary
-    val TextMuted = colors.textMuted
     val CyanAccent = colors.accent
-    val CyanGlow = colors.accentGlow
-    val CyanAccentBg = colors.accentBg
 
     Column(
         modifier = Modifier
@@ -238,61 +231,35 @@ private fun RatingStep(onNext: () -> Unit, onBack: () -> Unit) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
             }
         }
-        
+
         Spacer(Modifier.height(16.dp))
-        
+
         Text(
-            "Give us a rating",
+            "Our promise",
             fontSize = 32.sp,
             fontWeight = FontWeight.ExtraBold,
             color = TextPrimary,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth()
         )
-        
-        Spacer(Modifier.height(16.dp))
-        
-        // Large stars display
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center
-        ) {
-            repeat(5) {
-                Icon(
-                    imageVector = Icons.Filled.Star,
-                    contentDescription = null,
-                    tint = Color(0xFFFFB300),
-                    modifier = Modifier.size(36.dp)
-                )
-            }
-        }
-        
-        Spacer(Modifier.height(24.dp))
-        
         Text(
-            "This app was designed for people like you.",
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
-            color = TextPrimary,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Text(
-            "+ 50,000 people",
+            "A calorie tracker that doesn't play games with you.",
             fontSize = 16.sp,
             color = TextSecondary,
             textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
         )
-        
+
         Spacer(Modifier.height(28.dp))
-        
-        // Testimonials
+
         listOf(
-            Triple("Landon Moore", 5, "Finally a calorie tracker that uses AI. The photo scanner alone is worth it. I never miss a log anymore."),
-            Triple("Konnor Jung", 5, "This app has been a game changer. The AI coach and barcode scanner have kept me incredibly consistent with my daily logging."),
-            Triple("Ethan Levi", 5, "Simple, fast, and the design is beautiful. Makes calorie counting actually fun.")
-        ).forEach { (user, rating, review) ->
+            Triple("🧾", "No billing tricks",
+                "Prices and trial terms are shown before you pay. Cancel from inside the app in one tap."),
+            Triple("🔒", "Your log stays on your phone",
+                "No account, no ads, no tracking. Meal photos are never kept on our servers."),
+            Triple("🔑", "Free forever with your own key",
+                "Bring your own AI provider key and use every feature with no limits, at no charge from us.")
+        ).forEach { (emoji, title, body) ->
             Card(
                 colors = CardDefaults.cardColors(containerColor = BgSurface),
                 shape = RoundedCornerShape(16.dp),
@@ -301,22 +268,18 @@ private fun RatingStep(onNext: () -> Unit, onBack: () -> Unit) {
                     .fillMaxWidth()
                     .padding(vertical = 6.dp)
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(user, fontWeight = FontWeight.Bold, color = TextPrimary, fontSize = 16.sp)
-                        Spacer(Modifier.width(8.dp))
-                        Row {
-                            repeat(rating) {
-                                Icon(Icons.Filled.Star, null, tint = Color(0xFFFFB300), modifier = Modifier.size(14.dp))
-                            }
-                        }
+                Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
+                    Text(emoji, fontSize = 24.sp)
+                    Spacer(Modifier.width(14.dp))
+                    Column {
+                        Text(title, fontWeight = FontWeight.Bold, color = TextPrimary, fontSize = 16.sp)
+                        Spacer(Modifier.height(4.dp))
+                        Text(body, color = TextSecondary, fontSize = 14.sp)
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text(review, color = TextSecondary, fontSize = 14.sp)
                 }
             }
         }
-        
+
         Spacer(Modifier.weight(1f))
         Spacer(Modifier.height(16.dp))
         OnboardingCTA("Continue", onNext)
@@ -693,7 +656,7 @@ private fun PlanReadyStep(
         
         Spacer(Modifier.weight(1f))
         Spacer(Modifier.height(24.dp))
-        OnboardingCTA("Import", onNext)
+        OnboardingCTA("Continue", onNext)
         Spacer(Modifier.height(16.dp))
     }
 }
@@ -861,7 +824,7 @@ private fun ApiKeyStep(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 48.dp)
     ) {
-        OnboardingHeader("AI Provider", "Add a Gemini key for free AI food analysis, or skip to use ChiefMunch Plus.", onBack)
+        OnboardingHeader("AI Provider", "Add your own Gemini key for unlimited free AI, or skip to start with ${com.hectorta.chiefmunch.billing.EntitlementGate.FREE_SCANS_PER_DAY} free AI scans a day.", onBack)
         Spacer(Modifier.height(28.dp))
 
         Text("Recommended: Google Gemini (free tier)", style = MaterialTheme.typography.bodySmall, color = CyanAccent)

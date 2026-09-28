@@ -3,6 +3,7 @@
 
 import Foundation
 import Observation
+import UIKit
 
 // ─────────────────────────────────────────────────────────────
 // MARK: - ProfileStore
@@ -145,9 +146,9 @@ class ChatStore {
         let weightFormatter = DateFormatter()
         weightFormatter.dateStyle = .short
         weightFormatter.timeStyle = .none
-        
+
         let weightStr = weightStore.entries.suffix(5).map { e in
-            let dateStr = weightFormatter.string(from: e.timestamp)
+            let dateStr = weightFormatter.string(from: e.date)
             return "- \(dateStr): \(String(format: "%.1f", e.weightKg)) kg"
         }.joined(separator: "\n")
 
@@ -208,9 +209,17 @@ class ChatStore {
             messages.append(reply)
             persist()
         } catch {
+            let content: String
+            if case AnalysisError.quotaExceeded(let message) = error {
+                content = message
+            } else if AIQuota.shared.hasOwnCredentials {
+                content = "Sorry, I couldn't reach your AI provider. Check your API key in Settings."
+            } else {
+                content = "Sorry, I couldn't connect right now. Please try again in a moment."
+            }
             let errMsg = ChatMessage(
                 role: .assistant,
-                content: "Sorry, I couldn't connect to the AI provider. Check your API key in Settings."
+                content: content
             )
             messages.append(errMsg)
             persist()
@@ -353,14 +362,14 @@ class SyncQueueStore {
 
     func sync(foodStore: FoodStore) async {
         guard !queue.isEmpty else { return }
-        
+
         for item in queue {
             do {
                 if item.type == "photo", let filePath = item.filePath {
                     let fileURL = URL(fileURLWithPath: filePath)
                     if let data = try? Data(contentsOf: fileURL),
                        let image = UIImage(data: data) {
-                        let result = try await GeminiService.analyzeFood(image: image)
+                        let result = try await GeminiService.analyzeFood(image: image, raisePaywall: false)
                         for analysis in result {
                             let entry = FoodEntry(
                                 name: analysis.name,
@@ -380,7 +389,7 @@ class SyncQueueStore {
                         try? FileManager.default.removeItem(at: fileURL)
                     }
                 } else if item.type == "text", let text = item.text {
-                    let result = try await GeminiService.analyzeFood(text: text)
+                    let result = try await GeminiService.analyzeFood(text: text, raisePaywall: false)
                     for analysis in result {
                         let entry = FoodEntry(
                             name: analysis.name,

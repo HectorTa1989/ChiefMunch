@@ -10,6 +10,12 @@ import Network
 
 @main
 struct ChiefMunchApp: App {
+    #if DEBUG
+    // Declared first: stored properties initialise in order, and the stores
+    // below read UserDefaults as they are created.
+    private let demoSeed: Void = DemoData.applyIfRequested()
+    #endif
+
     @State private var foodStore          = FoodStore()
     @State private var weightStore        = WeightStore()
     @State private var bodyFatStore       = BodyFatStore()
@@ -82,7 +88,7 @@ struct ChiefMunchApp: App {
             .preferredColorScheme(colorScheme)
             .onAppear {
                 AppThemeColor.applyAppIconIfNeeded(for: AppThemeColor.color(for: appThemeColorRaw))
-                
+
                 // Monitor network to trigger offline sync retries
                 monitor.pathUpdateHandler = { path in
                     if path.status == .satisfied {
@@ -92,12 +98,12 @@ struct ChiefMunchApp: App {
                     }
                 }
                 monitor.start(queue: monitorQueue)
-                
+
                 // Initial sync check
                 Task {
                     await SyncQueueStore.shared.sync(foodStore: foodStore)
                 }
-                
+
                 // Rearm notification alarms if enabled
                 if notificationsEnabled {
                     notificationManager.rearmNotifications(enabled: true)

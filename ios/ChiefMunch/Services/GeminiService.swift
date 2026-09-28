@@ -40,6 +40,10 @@ enum AnalysisError: LocalizedError {
     case parseError(String)
     case httpError(Int, String)
     case networkError(Error)
+    /// Refused for quota; the message is user-facing.
+    case quotaExceeded(String)
+    /// The proxy returned 402. Converted to `quotaExceeded` by `AIQuota.metered`.
+    case serverQuotaExceeded(String)
 
     var errorDescription: String? {
         switch self {
@@ -48,6 +52,8 @@ enum AnalysisError: LocalizedError {
         case .parseError(let msg):  return "Couldn't parse AI response: \(msg)"
         case .httpError(let c, let m): return "AI request failed (\(c)): \(m)"
         case .networkError(let e):  return e.localizedDescription
+        case .quotaExceeded(let m): return m
+        case .serverQuotaExceeded:  return "You've reached today's AI limit."
         }
     }
 }
@@ -67,8 +73,10 @@ struct GeminiService {
         image: UIImage,
         widthCm: Double? = nil,
         heightCm: Double? = nil,
-        onProgress: @escaping (String) -> Void = { _ in }
+        onProgress: @escaping (String) -> Void = { _ in },
+        raisePaywall: Bool = true
     ) async throws -> [FoodAnalysis] {
+      try await AIQuota.shared.metered(.scan, raisePaywall: raisePaywall) {
         onProgress("Analyzing image...")
         // Resize to max 800px before encoding to aggressively cut upload payload
         let resizedImage = image.resizedToMaxDimension(800)
@@ -100,35 +108,43 @@ struct GeminiService {
         onProgress("Estimating macros...")
         let raw = try await callAI(prompt: prompt, imageDataList: imageData.map { [$0] } ?? [])
         return try parseAnalysis(raw)
+      }
     }
 
     static func analyzeFood(
         text description: String,
-        onProgress: @escaping (String) -> Void = { _ in }
+        onProgress: @escaping (String) -> Void = { _ in },
+        raisePaywall: Bool = true
     ) async throws -> [FoodAnalysis] {
+      try await AIQuota.shared.metered(.scan, raisePaywall: raisePaywall) {
         onProgress("Querying databases...")
         let ragContext = await RAGService.performRag(description: description)
         let prompt = textAnalysisPrompt(description) + ragContext
-        
+
         onProgress("Estimating macros...")
         let raw = try await callAI(prompt: prompt, imageDataList: [])
         return try parseAnalysis(raw)
+      }
     }
 
     // Feature 6: Batch recipe splitter — returns macros per 1/[portions] of the batch.
     static func analyzeRecipe(ingredients: String, portions: Int) async throws -> [FoodAnalysis] {
+      try await AIQuota.shared.metered(.scan) {
         let prompt = recipeSplitPrompt(ingredients, portions: max(1, portions))
         let raw = try await callAI(prompt: prompt, imageDataList: [])
         return try parseAnalysis(raw)
+      }
     }
 
     // Feature 2: Re-analyse a food image with restaurant context for higher accuracy.
     static func analyzeImageWithContext(image: UIImage, restaurantName: String) async throws -> [FoodAnalysis] {
+      try await AIQuota.shared.metered(.scan) {
         let prompt = foodAnalysisPrompt + "\n\n" + restaurantContextPrompt(restaurantName)
         let resizedImage = image.resizedToMaxDimension(800)
         let imageData = resizedImage.jpegData(compressionQuality: 0.7)
         let raw = try await callAI(prompt: prompt, imageDataList: imageData.map { [$0] } ?? [])
         return try parseAnalysis(raw)
+      }
     }
 
     // Feature 3: Scan a nutrition label via OCR and parse nutrients.
@@ -136,6 +152,7 @@ struct GeminiService {
         image: UIImage,
         onProgress: @escaping (String) -> Void = { _ in }
     ) async throws -> FoodAnalysis {
+      try await AIQuota.shared.metered(.scan) {
         onProgress("Estimating nutrients...")
         let resizedImage = image.resizedToMaxDimension(800)
         let imageData = resizedImage.jpegData(compressionQuality: 0.65)
@@ -145,6 +162,7 @@ struct GeminiService {
             throw AnalysisError.parseError("Could not parse nutrition label results")
         }
         return first
+      }
     }
 
     // ── AI routing ────────────────────────────────────────────
@@ -154,12 +172,12 @@ struct GeminiService {
     private static func callCloudflareProxy(prompt: String, imageDataList: [Data]) async throws -> String {
         guard let url = URL(string: "https://chiefmunch-email-worker.hectorta1989.workers.dev/proxy-cloudflare-ai") else { throw AnalysisError.noContent }
         guard let firstImageData = imageDataList.first else { throw AnalysisError.noContent }
-        
+
         let body: [String: Any] = [
             "prompt": prompt,
             "imageBase64": firstImageData.base64EncodedString()
         ]
-        
+
         let data = try await postJSON(url: url, body: body, headers: [:])
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         guard let text = json?["response"] as? String else {
@@ -168,58 +186,71 @@ struct GeminiService {
         return text
     }
 
-    private static func callAI(prompt: String, imageDataList: [Data]) async throws -> String {
+    /// Routes one AI call. Not metered itself: callers wrap a whole user action
+    /// (which may make several calls) in `AIQuota.metered`.
+    static func callAI(prompt: String, imageDataList: [Data]) async throws -> String {
+        // BYOK takes precedence. A user who supplied a key asked for that
+        // provider, and silently falling back to our proxy would both ignore
+        // them and spend our budget.
+        if let own = AIQuota.shared.ownProvider {
+            let selectedModel = AIProviderSettings.currentModel
+            let model = (own.models.isEmpty || own.models.contains(selectedModel))
+                ? selectedModel
+                : (own.models.first ?? selectedModel)
+            let custom = UserDefaults.standard.string(forKey: "customBaseURL_\(own.rawValue)") ?? ""
+            let baseURL = custom.isEmpty ? own.baseURL : custom
+            let keys = AIProviderSettings.apiKeys(for: own)
+            guard !keys.isEmpty else {
+                // Providers that need no key of their own, such as a local Ollama.
+                return try await dispatch(provider: own, model: model, baseURL: baseURL,
+                                          apiKey: nil, prompt: prompt, imageDataList: imageDataList)
+            }
+            return try await APIKeyRotation.withRotation(
+                keys: keys,
+                startIndex: AIProviderSettings.preferredKeyIndex(for: own),
+                onKeyWorked: { AIProviderSettings.setPreferredKeyIndex($0, for: own) }
+            ) { key in
+                try await dispatch(provider: own, model: model, baseURL: baseURL,
+                                   apiKey: key, prompt: prompt, imageDataList: imageDataList)
+            }
+        }
+
         if useAdvancedAIWaterfall {
-            // 1. Try Groq
-            if let groqKey = AIProviderSettings.apiKey(for: .groq) {
-                print("Waterfall: Attempting Groq")
+            // Our keys. Plus goes to Gemini 2.5 Flash first; free starts on the
+            // cheaper Cloudflare Workers AI route (image requests only — it's a
+            // vision model) and falls back to Gemini.
+            let gemini: () async throws -> String = {
+                try await callGemini(baseURL: ProxyAuth.proxyGeminiBaseURL, model: "gemini-2.5-flash",
+                                     apiKey: nil, prompt: prompt, imageDataList: imageDataList)
+            }
+            let cloudflare: () async throws -> String = {
+                try await callCloudflareProxy(prompt: prompt, imageDataList: imageDataList)
+            }
+            var routes: [(String, () async throws -> String)] = []
+            if AIQuota.shared.tier == .plus || imageDataList.isEmpty {
+                routes = [("Gemini", gemini)]
+                if !imageDataList.isEmpty { routes.append(("Cloudflare", cloudflare)) }
+            } else {
+                routes = [("Cloudflare", cloudflare), ("Gemini", gemini)]
+            }
+
+            for (index, route) in routes.enumerated() {
+                let isLast = index == routes.count - 1
                 do {
-                    let raw = try await callOpenAICompatible(
-                        baseURL: "https://api.groq.com/openai/v1",
-                        model: "llama-3.2-11b-vision-preview",
-                        apiKey: groqKey,
-                        provider: .groq,
-                        prompt: prompt,
-                        imageDataList: imageDataList
-                    )
-                    if isResponseValid(prompt: prompt, raw: raw) {
-                        print("Waterfall: Groq succeeded with valid response")
-                        return raw
-                    } else {
-                        print("Waterfall: Groq returned invalid response")
-                        throw AnalysisError.parseError("Groq output failed validation")
-                    }
+                    let raw = try await route.1()
+                    if isLast || isResponseValid(prompt: prompt, raw: raw) { return raw }
+                    print("Waterfall: \(route.0) returned an invalid response")
+                } catch AnalysisError.serverQuotaExceeded(let code) {
+                    // One budget covers every route, so the next would be refused too.
+                    throw AnalysisError.serverQuotaExceeded(code)
+                } catch is CancellationError {
+                    throw CancellationError()
                 } catch {
-                    print("Waterfall: Groq failed (\(error)). Falling back...")
+                    if isLast { throw error }
+                    print("Waterfall: \(route.0) failed (\(error)). Falling back...")
                 }
             }
-            
-            // 2. Try Cloudflare Proxy
-            print("Waterfall: Attempting Cloudflare proxy")
-            do {
-                let raw = try await callCloudflareProxy(prompt: prompt, imageDataList: imageDataList)
-                if isResponseValid(prompt: prompt, raw: raw) {
-                    print("Waterfall: Cloudflare proxy succeeded with valid response")
-                    return raw
-                } else {
-                    print("Waterfall: Cloudflare proxy returned invalid response")
-                    throw AnalysisError.parseError("Cloudflare proxy output failed validation")
-                }
-            } catch {
-                print("Waterfall: Cloudflare proxy failed (\(error)). Falling back to Gemini...")
-            }
-            
-            // 3. Try Gemini
-            print("Waterfall: Attempting Gemini")
-            let geminiKey = AIProviderSettings.apiKey(for: .gemini)
-            let geminiURL = (geminiKey != nil) ? AIProvider.gemini.baseURL : "https://chiefmunch-email-worker.hectorta1989.workers.dev/proxy"
-            return try await callGemini(
-                baseURL: geminiURL,
-                model: "gemini-2.5-flash",
-                apiKey: geminiKey,
-                prompt: prompt,
-                imageDataList: imageDataList
-            )
+            throw AnalysisError.noContent
         }
 
         let provider = AIProviderSettings.currentProvider
@@ -358,6 +389,7 @@ struct GeminiService {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        ProxyAuth.apply(to: &request)
 
         let maxRetries = 3
         var attempt = 0
@@ -367,7 +399,16 @@ struct GeminiService {
             do {
                 let (data, response) = try await URLSession.shared.data(for: request)
                 if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                    if http.statusCode == 503 || http.statusCode == 429 || http.statusCode >= 500 {
+                    // Our proxy says the user is out of quota. Never retry: the answer
+                    // won't change today. Scoped to our host because some providers use
+                    // 402 for a BYOK user's own empty balance.
+                    if http.statusCode == 402 && ProxyAuth.isProxy(request.url) {
+                        throw AnalysisError.serverQuotaExceeded(ProxyAuth.quotaCode(from: data))
+                    }
+                    // While rotating keys, don't wait out a rate limit — the
+                    // caller has another key to try.
+                    if (http.statusCode == 503 || http.statusCode == 429 || http.statusCode >= 500),
+                       !APIKeyRotation.isRotating {
                         attempt += 1
                         if attempt <= maxRetries {
                             let delaySeconds = Double(attempt)
@@ -421,19 +462,19 @@ struct GeminiService {
         } catch {
             // Regex-based fallback parser for malformed or truncated JSON
             print("Standard JSON parsing failed, trying Swift regex fallback: \(error)")
-            
+
             var list: [FoodAnalysis] = []
-            
+
             // Find all { } blocks
             guard let regex = try? NSRegularExpression(pattern: "\\{[^}]*\\}", options: []) else {
                 throw AnalysisError.parseError("Fallback regex init failed")
             }
             let nsString = clean as NSString
             let matches = regex.matches(in: clean, options: [], range: NSRange(location: 0, length: nsString.length))
-            
+
             for match in matches {
                 let block = nsString.substring(with: match.range)
-                
+
                 let helper = { (pattern: String) -> String? in
                     guard let blockRegex = try? NSRegularExpression(pattern: pattern, options: []) else { return nil }
                     let nsBlock = block as NSString
@@ -441,10 +482,10 @@ struct GeminiService {
                     guard let itemMatch = results.first, itemMatch.numberOfRanges > 1 else { return nil }
                     return nsBlock.substring(with: itemMatch.range(at: 1))
                 }
-                
+
                 let name = helper("\"name\"\\s*:\\s*\"([^\"]*)\"")
                 if name == nil || name?.lowercased() == "food item name" { continue }
-                
+
                 let calories = helper("\"calories\"\\s*:\\s*(\\d+)").flatMap(Int.init) ?? 0
                 let protein = helper("\"protein\"\\s*:\\s*([\\d.]+)").flatMap(Double.init) ?? 0.0
                 let carbs = helper("\"carbs\"\\s*:\\s*([\\d.]+)").flatMap(Double.init) ?? 0.0
@@ -455,7 +496,7 @@ struct GeminiService {
                 let sodium = helper("\"sodium\"\\s*:\\s*([\\d.]+)").flatMap(Double.init)
                 let servingSizeGrams = helper("\"serving_size_grams\"\\s*:\\s*([\\d.]+)").flatMap(Double.init)
                 let confidence = helper("\"confidence\"\\s*:\\s*([\\d.]+)").flatMap(Double.init)
-                
+
                 list.append(
                     FoodAnalysis(
                         name: name ?? "Unknown Food",
@@ -472,11 +513,11 @@ struct GeminiService {
                     )
                 )
             }
-            
+
             if !list.isEmpty {
                 return list
             }
-            
+
             throw AnalysisError.parseError("Could not parse any items from response: \(clean)")
         }
     }
@@ -671,39 +712,80 @@ struct GeminiService {
 
 class GeminiServiceInstance {
     func chat(messages: [ChatMessage], systemPrompt: String) async throws -> ChatMessage {
-        let provider = AIProviderSettings.currentProvider
-        let model    = AIProviderSettings.currentModel
-        let apiKey   = AIProviderSettings.currentAPIKey
-        let baseURL  = AIProviderSettings.currentBaseURL
-
-        let text: String
-        do {
-            switch provider {
-            case .gemini:
-                text = try await callGeminiChat(baseURL: baseURL, model: model, apiKey: apiKey, messages: messages, system: systemPrompt)
-            case .anthropic:
-                guard let key = apiKey else { throw AnalysisError.noAPIKey }
-                text = try await callAnthropicChat(baseURL: baseURL, model: model, apiKey: key, messages: messages, system: systemPrompt)
-            default:
-                text = try await callOpenAIChat(baseURL: baseURL, model: model, apiKey: apiKey, messages: messages, system: systemPrompt)
-            }
-        } catch {
-            print("Coach Chat: Primary provider failed (\(error)). Falling back to Cloudflare Proxy.")
-            do {
-                text = try await callCloudflareChat(messages: messages, systemPrompt: systemPrompt)
-            } catch {
-                print("Coach Chat: Cloudflare fallback also failed: \(error)")
-                throw error
-            }
+        let recent = Array(messages.suffix(20))
+        let text = try await AIQuota.shared.metered(.coach) {
+            try await route(messages: recent, systemPrompt: systemPrompt)
         }
         return ChatMessage(role: .assistant, content: text)
+    }
+
+    /// BYOK: the user's provider only, with no fallback to our proxy — falling
+    /// back would spend our budget on someone who opted out of it, and turn a
+    /// junk key into free, unmetered coaching. Otherwise our keys: Plus tries
+    /// Gemini first, free tries the cheaper Cloudflare route first.
+    private func route(messages: [ChatMessage], systemPrompt: String) async throws -> String {
+        if let own = AIQuota.shared.ownProvider {
+            let selectedModel = AIProviderSettings.currentModel
+            let model = (own.models.isEmpty || own.models.contains(selectedModel))
+                ? selectedModel
+                : (own.models.first ?? selectedModel)
+            let custom = UserDefaults.standard.string(forKey: "customBaseURL_\(own.rawValue)") ?? ""
+            let baseURL = custom.isEmpty ? own.baseURL : custom
+            let keys = AIProviderSettings.apiKeys(for: own)
+            guard !keys.isEmpty else {
+                return try await dispatchChat(provider: own, baseURL: baseURL, model: model,
+                                              apiKey: nil, messages: messages, system: systemPrompt)
+            }
+            return try await APIKeyRotation.withRotation(
+                keys: keys,
+                startIndex: AIProviderSettings.preferredKeyIndex(for: own),
+                onKeyWorked: { AIProviderSettings.setPreferredKeyIndex($0, for: own) }
+            ) { key in
+                try await dispatchChat(provider: own, baseURL: baseURL, model: model,
+                                       apiKey: key, messages: messages, system: systemPrompt)
+            }
+        }
+
+        let gemini = {
+            try await self.callGeminiChat(baseURL: ProxyAuth.proxyGeminiBaseURL, model: "gemini-2.5-flash",
+                                          apiKey: nil, messages: messages, system: systemPrompt)
+        }
+        let cloudflare = {
+            try await self.callCloudflareChat(messages: messages, systemPrompt: systemPrompt)
+        }
+        let plus = AIQuota.shared.tier == .plus
+        do {
+            return try await (plus ? gemini : cloudflare)()
+        } catch AnalysisError.serverQuotaExceeded(let code) {
+            throw AnalysisError.serverQuotaExceeded(code)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            print("Coach Chat: primary route failed (\(error)). Trying fallback.")
+            return try await (plus ? cloudflare : gemini)()
+        }
+    }
+
+    private func dispatchChat(
+        provider: AIProvider, baseURL: String, model: String, apiKey: String?,
+        messages: [ChatMessage], system: String
+    ) async throws -> String {
+        switch provider {
+        case .gemini:
+            return try await callGeminiChat(baseURL: baseURL, model: model, apiKey: apiKey, messages: messages, system: system)
+        case .anthropic:
+            guard let key = apiKey else { throw AnalysisError.noAPIKey }
+            return try await callAnthropicChat(baseURL: baseURL, model: model, apiKey: key, messages: messages, system: system)
+        default:
+            return try await callOpenAIChat(baseURL: baseURL, model: model, apiKey: apiKey, messages: messages, system: system)
+        }
     }
 
     private func callCloudflareChat(messages: [ChatMessage], systemPrompt: String) async throws -> String {
         guard let url = URL(string: "https://chiefmunch-email-worker.hectorta1989.workers.dev/proxy-cloudflare-ai") else { throw AnalysisError.noContent }
         var msgs: [[String: Any]] = [["role": "system", "content": systemPrompt]]
         msgs += messages.map { ["role": $0.isFromUser ? "user" : "assistant", "content": $0.content] }
-        
+
         let body: [String: Any] = ["messages": msgs]
         let data = try await postJSON(url: url, body: body, headers: [:])
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -762,7 +844,8 @@ class GeminiServiceInstance {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        
+        ProxyAuth.apply(to: &request)
+
         let maxRetries = 3
         var attempt = 0
         var lastError: Error?
@@ -771,7 +854,16 @@ class GeminiServiceInstance {
             do {
                 let (data, response) = try await URLSession.shared.data(for: request)
                 if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                    if http.statusCode == 503 || http.statusCode == 429 || http.statusCode >= 500 {
+                    // Our proxy says the user is out of quota. Never retry: the answer
+                    // won't change today. Scoped to our host because some providers use
+                    // 402 for a BYOK user's own empty balance.
+                    if http.statusCode == 402 && ProxyAuth.isProxy(request.url) {
+                        throw AnalysisError.serverQuotaExceeded(ProxyAuth.quotaCode(from: data))
+                    }
+                    // While rotating keys, don't wait out a rate limit — the
+                    // caller has another key to try.
+                    if (http.statusCode == 503 || http.statusCode == 429 || http.statusCode >= 500),
+                       !APIKeyRotation.isRotating {
                         attempt += 1
                         if attempt <= maxRetries {
                             let delaySeconds = Double(attempt)

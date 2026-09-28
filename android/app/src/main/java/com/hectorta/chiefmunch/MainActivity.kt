@@ -27,7 +27,9 @@ open class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         // Dev flag: adb shell am start … --ez reset_onboarding true
-        if (intent?.getBooleanExtra("reset_onboarding", false) == true) {
+        // Debug-only: MainActivity is exported, so these intent extras are reachable
+        // via adb on any installed build. They must never be live in release.
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra("reset_onboarding", false) == true) {
             runBlocking { (application as ChiefMunchApp).container.prefs.setOnboardingCompleted(false) }
             intent.removeExtra("reset_onboarding")
         }
@@ -55,17 +57,20 @@ open class MainActivity : ComponentActivity() {
         // adb shell am start … --ez seed_test_data true
         // adb shell am start … --ez seed_body_metrics true
         // adb shell am start … --ez restore_real_data true
-        if (intent?.getBooleanExtra("seed_test_data", false) == true) {
-            runBlocking { container.testDataSeeder.seedYear() }
-            intent.removeExtra("seed_test_data")
-        }
-        if (intent?.getBooleanExtra("seed_body_metrics", false) == true) {
-            runBlocking { container.testDataSeeder.seedBodyMetrics() }
-            intent.removeExtra("seed_body_metrics")
-        }
-        if (intent?.getBooleanExtra("restore_real_data", false) == true) {
-            runBlocking { container.testDataSeeder.restore() }
-            intent.removeExtra("restore_real_data")
+        // Debug-only — seedYear() and restore() overwrite the user's real food log.
+        if (BuildConfig.DEBUG) {
+            if (intent?.getBooleanExtra("seed_test_data", false) == true) {
+                runBlocking { container.testDataSeeder.seedYear() }
+                intent.removeExtra("seed_test_data")
+            }
+            if (intent?.getBooleanExtra("seed_body_metrics", false) == true) {
+                runBlocking { container.testDataSeeder.seedBodyMetrics() }
+                intent.removeExtra("seed_body_metrics")
+            }
+            if (intent?.getBooleanExtra("restore_real_data", false) == true) {
+                runBlocking { container.testDataSeeder.restore() }
+                intent.removeExtra("restore_real_data")
+            }
         }
 
         val startOnboarding = runBlocking { !container.prefs.hasCompletedOnboarding.first() }

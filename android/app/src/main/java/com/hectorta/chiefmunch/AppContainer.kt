@@ -1,5 +1,8 @@
 package com.hectorta.chiefmunch
 
+import com.hectorta.chiefmunch.billing.BillingManager
+import com.hectorta.chiefmunch.billing.EntitlementGate
+import com.hectorta.chiefmunch.billing.ProxyAuthInterceptor
 import com.hectorta.chiefmunch.data.BodyFatRepository
 import com.hectorta.chiefmunch.data.ChatRepository
 import com.hectorta.chiefmunch.data.FoodRepository
@@ -39,8 +42,18 @@ class AppContainer(app: android.app.Application) {
     val bodyFatRepository  = BodyFatRepository(prefs, profileRepository, health)
     val chatRepository     = ChatRepository(prefs)
 
-    val foodAnalysis  = FoodAnalysisService(prefs, keyStore)
-    val chatService   = ChatService(prefs, keyStore, health)
+    /** RevenueCat facade + entitlement state. Also consulted by [entitlements]. */
+    val billing    = BillingManager(app)
+    val entitlements = EntitlementGate(prefs, keyStore, billing)
+
+    /** Identifies this install to our AI proxy, which meters usage server-side. */
+    private val proxyAuth = ProxyAuthInterceptor(app, billing)
+
+    val foodAnalysis  = FoodAnalysisService(
+        prefs, keyStore, entitlements,
+        FoodAnalysisService.defaultClient.newBuilder().addInterceptor(proxyAuth).build()
+    )
+    val chatService   = ChatService(prefs, keyStore, health, entitlements, proxyAuth)
     val speechService = SpeechService(prefs, keyStore)
 
     val widgetSnapshotWriter = WidgetSnapshotWriter(app, prefs, foodRepository, profileRepository)

@@ -1,7 +1,13 @@
 package com.hectorta.chiefmunch.services.ai
 
+import com.hectorta.chiefmunch.billing.AiRequestKind
+import com.hectorta.chiefmunch.billing.AiTier
+import com.hectorta.chiefmunch.billing.EntitlementGate
+import com.hectorta.chiefmunch.billing.ProxyAuthInterceptor
+import com.hectorta.chiefmunch.billing.ServerQuotaException
 import com.hectorta.chiefmunch.data.KeyStore
 import com.hectorta.chiefmunch.data.PreferencesStore
+import kotlin.coroutines.cancellation.CancellationException
 import com.hectorta.chiefmunch.models.AIProvider
 import com.hectorta.chiefmunch.models.ChatMessage
 import com.hectorta.chiefmunch.models.FoodEntry
@@ -27,11 +33,18 @@ import com.hectorta.chiefmunch.services.health.HealthConnectManager
 class ChatService(
     private val prefs: PreferencesStore,
     private val keyStore: KeyStore,
-    private val health: HealthConnectManager
+    private val health: HealthConnectManager,
+    private val entitlements: EntitlementGate,
+    proxyAuth: okhttp3.Interceptor
 ) {
+    private companion object {
+        const val PROXY_GEMINI_BASE = "https://chiefmunch-email-worker.hectorta1989.workers.dev/proxy"
+    }
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
+        .addInterceptor(proxyAuth)
         .build()
 
     private val SYSTEM_PROMPT = """
@@ -46,13 +59,8 @@ class ChatService(
         foodEntries: List<FoodEntry>,
         weightLogs: List<WeightEntry>,
         profile: UserProfile?
-    ): ChatMessage = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        val providerName = prefs.selectedAIProvider.first() ?: AIProvider.GEMINI.name
-        val provider = runCatching {
-            AIProvider.valueOf(providerName.uppercase().replace(" ", "_").replace("-", "_"))
-        }.getOrDefault(AIProvider.GEMINI)
-        val model  = prefs.selectedAIModel.first() ?: provider.models.firstOrNull() ?: "gemini-2.5-flash"
-        val (baseUrl, apiKey) = keyStore.resolveBaseUrlAndKey(provider)
+    ): ChatMessage = entitlements.metered(AiRequestKind.COACH) {
+      kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val recent = history.takeLast(20)
 
         // Feature 5: read health metrics context for coach prompt refinement
@@ -108,21 +116,7 @@ class ChatService(
             4. Be supportive, evidence-based, and practical.
         """.trimIndent()
 
-        val content = try {
-            when (provider) {
-                AIProvider.ANTHROPIC -> callAnthropic(baseUrl, model, apiKey ?: error("No Anthropic key"), recent, dynamicPrompt)
-                AIProvider.GEMINI    -> callGemini(baseUrl, model, apiKey, recent, dynamicPrompt)
-                else                 -> callOpenAICompat(baseUrl, provider, model, apiKey, recent, dynamicPrompt)
-            }
-        } catch (e: Exception) {
-            android.util.Log.e("ChatService", "Primary provider chat failed, falling back to Cloudflare Proxy", e)
-            try {
-                callCloudflareChat(recent, dynamicPrompt)
-            } catch (cloudflareEx: Exception) {
-                android.util.Log.e("ChatService", "Cloudflare proxy chat also failed", cloudflareEx)
-                throw e
-            }
-        }
+        val content = route(recent, dynamicPrompt)
 
         ChatMessage(
             id        = UUID.randomUUID(),
@@ -130,6 +124,68 @@ class ChatService(
             content   = content,
             timestamp = Instant.now()
         )
+      }
+    }
+
+    /**
+     * Where a coach message goes.
+     *
+     * BYOK: the user's provider only, with no fallback to our proxy. Falling
+     * back would spend our budget on someone who opted out of it — and would
+     * turn a junk API key into free, unmetered coaching.
+     *
+     * Otherwise our keys: Plus tries Gemini 2.5 Flash first, free tries the
+     * cheaper Cloudflare route first, and each falls back to the other.
+     */
+    private suspend fun route(recent: List<ChatMessage>, systemPrompt: String): String {
+        val own = entitlements.ownProvider()
+        if (own != null) {
+            val model = prefs.selectedAIModel.first()
+                ?.takeIf { it.isNotBlank() && (own.models.isEmpty() || it in own.models) }
+                ?: own.models.firstOrNull()
+                ?: "gemini-2.5-flash"
+            val (baseUrl, singleKey) = keyStore.resolveBaseUrlAndKey(own)
+            val keys = keyStore.apiKeys(own).ifEmpty { listOfNotNull(singleKey) }
+            if (keys.isEmpty()) {
+                return dispatchTo(own, baseUrl, model, null, recent, systemPrompt)
+            }
+            return withKeyRotation(
+                keys = keys,
+                startIndex = keyStore.preferredKeyIndex(own),
+                onKeyWorked = { keyStore.setPreferredKeyIndex(own, it) }
+            ) { key ->
+                dispatchTo(own, baseUrl, model, key, recent, systemPrompt)
+            }
+        }
+
+        val gemini = { callGemini(PROXY_GEMINI_BASE, "gemini-2.5-flash", null, recent, systemPrompt) }
+        val cloudflare = { callCloudflareChat(recent, systemPrompt) }
+        val (first, fallback) =
+            if (entitlements.tier() == AiTier.PLUS) gemini to cloudflare else cloudflare to gemini
+
+        return try {
+            first()
+        } catch (e: ServerQuotaException) {
+            throw e // one budget covers both routes, so the fallback would be refused too
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.e("ChatService", "Primary coach route failed; trying fallback", e)
+            fallback()
+        }
+    }
+
+    private fun dispatchTo(
+        provider: AIProvider,
+        baseUrl: String,
+        model: String,
+        apiKey: String?,
+        msgs: List<ChatMessage>,
+        systemPrompt: String
+    ): String = when (provider) {
+        AIProvider.ANTHROPIC -> callAnthropic(baseUrl, model, apiKey ?: error("No Anthropic key"), msgs, systemPrompt)
+        AIProvider.GEMINI    -> callGemini(baseUrl, model, apiKey, msgs, systemPrompt)
+        else                 -> callOpenAICompat(baseUrl, provider, model, apiKey, msgs, systemPrompt)
     }
 
     private fun messagesToOpenAI(msgs: List<ChatMessage>, systemPrompt: String) = buildJsonArray {
@@ -210,7 +266,12 @@ class ChatService(
             .build()
         val resp = client.newCall(req).execute()
         val text = resp.body?.string() ?: error("Empty response")
-        if (!resp.isSuccessful) error("Chat request failed ${resp.code}: $text")
+        // Out of quota on our proxy. Host-scoped: a BYOK provider's own 402
+        // (e.g. an empty OpenRouter balance) is not our paywall's business.
+        if (resp.code == 402 && resp.request.url.host == ProxyAuthInterceptor.PROXY_HOST) {
+            throw ServerQuotaException.fromBody(text)
+        }
+        if (!resp.isSuccessful) throw ProviderHttpException(resp.code, text)
         return text
     }
 
@@ -230,7 +291,7 @@ class ChatService(
         val resp = post(url, body.toString(), emptyMap())
         val responseElement = Json.parseToJsonElement(resp).jsonObject["response"]
             ?: error("Invalid Cloudflare AI response: missing response field")
-        
+
         return if (responseElement is JsonPrimitive) {
             responseElement.content
         } else {

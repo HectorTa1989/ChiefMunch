@@ -2,8 +2,12 @@
 // ChiefMunch
 
 import SwiftUI
+import StoreKit
 
 struct AboutView: View {
+    @Environment(\.openURL) private var openURL
+    @Environment(\.requestReview) private var requestReview
+    private let supportEmail = (Bundle.main.object(forInfoDictionaryKey: "ChiefMunchSupportEmail") as? String) ?? ""
     private var cyan: Color { cyanAccent }
     // Use global dynamic colors defined in Theme.swift
 
@@ -34,18 +38,29 @@ struct AboutView: View {
 
                     // Links
                     VStack(spacing: 8) {
-                        AboutRow(icon: "chevron.left.forwardslash.chevron.right",
-                                 label: "Source Code",
-                                 subtitle: "github.com/HectorTa1989/chiefmunch")
-                        AboutRow(icon: "hand.raised.fill",
-                                 label: "Privacy Policy",
-                                 subtitle: "No data collected or sold to third parties")
-                        AboutRow(icon: "star.fill",
-                                 label: "Rate on App Store",
-                                 subtitle: "Help others discover ChiefMunch")
-                        AboutRow(icon: "bubble.left.fill",
-                                 label: "Send Feedback",
-                                 subtitle: "Open an issue on GitHub")
+                        Button { openURL(LegalLinks.privacy) } label: {
+                            AboutRow(icon: "hand.raised.fill",
+                                     label: "Privacy Policy",
+                                     subtitle: "What leaves your device, and what doesn't")
+                        }.buttonStyle(.plain)
+                        Button { openURL(LegalLinks.terms) } label: {
+                            AboutRow(icon: "doc.text.fill",
+                                     label: "Terms of Use",
+                                     subtitle: "Subscriptions, AI estimates and your responsibilities")
+                        }.buttonStyle(.plain)
+                        Button { requestReview() } label: {
+                            AboutRow(icon: "star.fill",
+                                     label: "Rate ChiefMunch",
+                                     subtitle: "Help others discover ChiefMunch")
+                        }.buttonStyle(.plain)
+                        if !supportEmail.isEmpty, !supportEmail.contains("$("),
+                           let mail = URL(string: "mailto:\(supportEmail)?subject=ChiefMunch%20feedback") {
+                            Button { openURL(mail) } label: {
+                                AboutRow(icon: "bubble.left.fill",
+                                         label: "Send Feedback",
+                                         subtitle: supportEmail)
+                            }.buttonStyle(.plain)
+                        }
                     }
                     .padding(.horizontal, 16)
 

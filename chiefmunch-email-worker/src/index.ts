@@ -1,7 +1,40 @@
-export interface Env {
+import { legalPage } from "./legal";
+import { meterRequest, refundLater, type MeterEnv } from "./metering";
+
+// Durable Object classes must be exported from the Worker's main module.
+export { UsageMeter } from "./usage-meter";
+
+export interface Env extends MeterEnv {
   CHIEF_MUNCH_KV: KVNamespace;
   GEMINI_API_KEY: string;
   AI: any;
+}
+
+/**
+ * The only Gemini calls the proxy will make on our keys. Without this, the
+ * proxy forwarded any path at all — including much more expensive models.
+ */
+const ALLOWED_GEMINI_PATHS = new Set([
+  "models/gemini-2.5-flash:generateContent",
+  "models/gemini-2.0-flash:generateContent",
+]);
+
+const MAX_PROXY_BODY_BYTES = 10 * 1024 * 1024;
+
+function jsonResponse(
+  status: number,
+  body: Record<string, unknown>,
+  cors: Record<string, string>,
+): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...cors, "Content-Type": "application/json" },
+  });
+}
+
+/** True when the upstream failure was the provider's, not the caller's. */
+function isUpstreamFault(status: number): boolean {
+  return status === 429 || status >= 500;
 }
 
 interface ForwardableEmailMessage {
@@ -61,12 +94,24 @@ async function fetchGeminiWithFallback(
     try {
       console.log(`Trying Gemini key ${i + 1}/${keys.length} for path: ${targetPath}`);
       const res = await fetch(targetUrl.toString(), fetchOptions);
-      
-      // If we get 429 (rate limit) or 5xx, try the next key
+
+      // Rate limited or provider trouble: try the next key.
       if (res.status === 429 || res.status >= 500) {
         console.warn(`Gemini key ${i + 1} failed with status ${res.status}. Trying next key...`);
         lastResponse = res;
         continue;
+      }
+      // Google reports a revoked or invalid key as 400 INVALID_ARGUMENT, which
+      // used to be returned as-is, stranding the request on a dead key.
+      if (res.status === 400 || res.status === 401 || res.status === 403) {
+        const body = await res.text();
+        if (/api[_ ]key not valid|API_KEY_INVALID|api key expired|PERMISSION_DENIED|unauthorized/i.test(body)) {
+          console.warn(`Gemini key ${i + 1} looks invalid (${res.status}). Trying next key...`);
+          lastResponse = new Response(body, { status: res.status, headers: res.headers });
+          continue;
+        }
+        // A genuine bad request: every key would fail it the same way.
+        return new Response(body, { status: res.status, headers: res.headers });
       }
       return res;
     } catch (e: any) {
@@ -85,7 +130,7 @@ export default {
   // ── 1. Email Handler (Processes forwarded receipts) ─────────────────
   async email(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext): Promise<void> {
     const recipient = message.to;
-    
+
     // Extract token from target email address: log+<syncToken>@chiefmunch.com (or similar)
     const match = recipient.match(/log\+([a-zA-Z0-9\-]+)@/);
     if (!match) {
@@ -183,7 +228,7 @@ ${rawText}
 
       if (parsedItems.length > 0) {
         const kvKey = `pending_${token}`;
-        
+
         // Fetch existing pending items
         const existingStr = await env.CHIEF_MUNCH_KV.get(kvKey);
         let itemsList = [];
@@ -214,7 +259,7 @@ ${rawText}
   // ── 2. HTTP Handler (Serves fetch requests from mobile app) ──────────
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
-    
+
     const corsHeaders = {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -225,71 +270,103 @@ ${rawText}
       return new Response(null, { headers: corsHeaders });
     }
 
-    // Proxy Gemini API calls securely using server-side environment key
+    // Privacy policy and terms, linked from the app and both store listings.
+    if (request.method === "GET" || request.method === "HEAD") {
+      const page = legalPage(url.pathname);
+      if (page) return page;
+    }
+
+    // Proxy Gemini API calls using the server-side key. Metered per user.
     if (url.pathname.startsWith("/proxy/")) {
       const targetPath = url.pathname.substring("/proxy/".length);
-      const method = request.method;
-      const headers = new Headers(request.headers);
-      headers.delete("Host");
-      
-      let body: any = null;
-      if (method !== "GET" && method !== "HEAD") {
-        body = await request.arrayBuffer();
+      if (request.method !== "POST" || !ALLOWED_GEMINI_PATHS.has(targetPath)) {
+        return jsonResponse(403, { code: "not_allowed" }, corsHeaders);
       }
-      
+      if (Number(request.headers.get("Content-Length") ?? "0") > MAX_PROXY_BODY_BYTES) {
+        return jsonResponse(413, { code: "too_large" }, corsHeaders);
+      }
+
+      const metered = await meterRequest(request, env, corsHeaders);
+      if (!metered.allowed) return metered.response;
+
+      const body = await request.arrayBuffer();
+      if (body.byteLength > MAX_PROXY_BODY_BYTES) {
+        refundLater(ctx, metered.ticket);
+        return jsonResponse(413, { code: "too_large" }, corsHeaders);
+      }
+
       try {
+        // Forward only what Gemini needs. Passing the client's headers through
+        // would hand our X-ChiefMunch-* identity headers to Google.
         const geminiResponse = await fetchGeminiWithFallback(
           targetPath,
           {
-            method,
-            headers,
+            method: "POST",
+            headers: new Headers({ "Content-Type": "application/json" }),
             body
           },
           env,
           url.searchParams
         );
-        
+
+        if (isUpstreamFault(geminiResponse.status)) refundLater(ctx, metered.ticket);
+
         const responseHeaders = new Headers(geminiResponse.headers);
         for (const [key, val] of Object.entries(corsHeaders)) {
           responseHeaders.set(key, val);
         }
-        
+
         return new Response(geminiResponse.body, {
           status: geminiResponse.status,
           statusText: geminiResponse.statusText,
           headers: responseHeaders
         });
       } catch (e: any) {
-        return new Response(`Proxy request failed: ${e.message}`, { 
-          status: 502, 
-          headers: corsHeaders 
+        refundLater(ctx, metered.ticket);
+        return new Response(`Proxy request failed: ${e.message}`, {
+          status: 502,
+          headers: corsHeaders
         });
       }
     }
 
     if (url.pathname === "/proxy-cloudflare-ai" && request.method === "POST") {
-      try {
-        const body: any = await request.json();
-        const { prompt, messages, imageBase64 } = body;
-        
-        let aiInput: any = {};
-        if (messages) {
-          aiInput.messages = messages;
-        } else if (prompt) {
-          aiInput.messages = [
-            {
-              role: "system",
-              content: "You are a professional nutritionist. Analyze the user's food/meal request. You must output ONLY a valid JSON object matching the requested schema. Do not wrap in markdown code blocks (no ```json), do not include any introductions or conversational text. Output raw JSON only."
-            },
-            {
-              role: "user",
-              content: prompt
-            }
-          ];
-        } else {
-          return new Response("Missing prompt or messages", { status: 400, headers: corsHeaders });
-        }
+      if (Number(request.headers.get("Content-Length") ?? "0") > MAX_PROXY_BODY_BYTES) {
+        return jsonResponse(413, { code: "too_large" }, corsHeaders);
+      }
 
+      const metered = await meterRequest(request, env, corsHeaders);
+      if (!metered.allowed) return metered.response;
+
+      // A malformed request is the caller's fault, so it keeps its cost —
+      // refunding it would make junk requests free.
+      let body: any;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse(400, { code: "invalid_json" }, corsHeaders);
+      }
+      const { prompt, messages, imageBase64 } = body ?? {};
+
+      let aiInput: any = {};
+      if (messages) {
+        aiInput.messages = messages;
+      } else if (prompt) {
+        aiInput.messages = [
+          {
+            role: "system",
+            content: "You are a professional nutritionist. Analyze the user's food/meal request. You must output ONLY a valid JSON object matching the requested schema. Do not wrap in markdown code blocks (no ```json), do not include any introductions or conversational text. Output raw JSON only."
+          },
+          {
+            role: "user",
+            content: prompt
+          }
+        ];
+      } else {
+        return new Response("Missing prompt or messages", { status: 400, headers: corsHeaders });
+      }
+
+      try {
         if (imageBase64) {
           // convert base64 to byte array
           const binaryString = atob(imageBase64);
@@ -299,20 +376,25 @@ ${rawText}
           }
           aiInput.image = [...bytes];
         }
+      } catch {
+        return jsonResponse(400, { code: "invalid_image" }, corsHeaders);
+      }
 
-        aiInput.response_format = {
-          type: "json_object"
-        };
+      aiInput.response_format = {
+        type: "json_object"
+      };
 
+      try {
         const response = await env.AI.run("@cf/meta/llama-3.2-11b-vision-instruct", aiInput);
 
         return new Response(JSON.stringify(response), {
           headers: { ...corsHeaders, "Content-Type": "application/json" }
         });
       } catch (e: any) {
-        return new Response(`Cloudflare AI proxy failed: ${e.message}`, { 
-          status: 500, 
-          headers: corsHeaders 
+        refundLater(ctx, metered.ticket);
+        return new Response(`Cloudflare AI proxy failed: ${e.message}`, {
+          status: 500,
+          headers: corsHeaders
         });
       }
     }
@@ -325,7 +407,7 @@ ${rawText}
 
       const kvKey = `pending_${token}`;
       const itemsStr = await env.CHIEF_MUNCH_KV.get(kvKey);
-      
+
       if (!itemsStr) {
         return new Response(JSON.stringify([]), {
           headers: { ...corsHeaders, "Content-Type": "application/json" }

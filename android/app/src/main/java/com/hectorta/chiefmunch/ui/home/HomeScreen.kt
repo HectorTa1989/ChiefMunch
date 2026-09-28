@@ -730,7 +730,7 @@ fun MacroRingsRow(
             ) {
                 Text("Fiber", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                 Text(
-                    "${"%g".format(fiber)}g / ${fiberGoal}g",
+                    "${"%.1f".format(fiber)}g / ${fiberGoal}g",
                     style = MaterialTheme.typography.labelMedium,
                     color = if (fiber >= fiberGoal) CyanAccent else TextMuted
                 )

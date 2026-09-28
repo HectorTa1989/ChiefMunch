@@ -302,7 +302,9 @@ struct ManualFoodEntrySheet: View {
         isAnalyzingText = true; errorMsg = nil
         Task {
             do {
-                let result = try await GeminiService.analyzeFood(text: text)
+                guard let result = try await GeminiService.analyzeFood(text: text).first else {
+                    throw AnalysisError.noContent
+                }
                 name     = result.name
                 calories = "\(result.calories)"
                 protein  = String(format: "%.0f", result.protein)
@@ -445,7 +447,7 @@ struct RecentsAndCustomFoodsSheet: View {
     private var recentEntries: [FoodEntry] {
         var seen = Set<String>()
         var unique: [FoodEntry] = []
-        let sorted = foodStore.logs.values.flatMap { $0 }.sorted { $0.timestamp > $1.timestamp }
+        let sorted = foodStore.entries.sorted { $0.timestamp > $1.timestamp }
         for entry in sorted {
             let key = "\(entry.name.lowercased())|\(entry.calories)"
             if !seen.contains(key) {
@@ -878,7 +880,7 @@ import PhotosUI
 struct GalleryPhotoAnalysisSheet: View {
     @Environment(FoodStore.self) private var foodStore
     @Environment(StoreManager.self) private var storeManager
-    let onResult: ([FoodAnalysisResult], UIImage) -> Void
+    let onResult: ([FoodAnalysis], UIImage) -> Void
     let onDismiss: () -> Void
 
     @State private var selectedItem: PhotosPickerItem? = nil
@@ -939,8 +941,7 @@ struct GalleryPhotoAnalysisSheet: View {
                             isAnalyzing = false
                             return
                         }
-                        let service = FoodAnalysisService()
-                        let results = try await service.analyzeImage(image, mealType: .currentMeal)
+                        let results = try await GeminiService.analyzeFood(image: image)
                         isAnalyzing = false
                         onResult(results, image)
                     } catch {

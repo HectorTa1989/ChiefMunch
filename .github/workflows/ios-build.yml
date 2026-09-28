@@ -1,133 +1,299 @@
-name: Build iOS IPA
+name: iOS
+
+# build   — every push touching ios/: generate the project and compile for the
+#           simulator without signing. This is the compile check.
+# release — manual only: archive, sign with an App Store Connect API key and
+#           upload to TestFlight. Needs the secrets listed below.
 
 on:
+  push:
+    branches: [main, launch-readiness]
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-build.yml"
   workflow_dispatch:
     inputs:
-      distribution_method:
-        description: 'Distribution method'
-        required: true
-        default: 'ad-hoc'
-        type: choice
-        options:
-          - ad-hoc
-          - app-store
-          - enterprise
-  push:
-    branches: [ main, develop ]
-    paths:
-      - 'ios/**'
-      - '.github/workflows/ios-build.yml'
+      upload_to_testflight:
+        description: "Archive, sign and upload to TestFlight"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: macos-latest
-    
+    timeout-minutes: 45
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Xcode
+      - name: Select Xcode
         uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
 
-      - name: Install dependencies
-        run: |
-          cd ios
-          if [ -f "Podfile" ]; then
-            pod install
-          fi
+      - name: Install XcodeGen
+        run: brew install xcodegen
 
-      - name: Import certificates and provisioning profiles
-        env:
-          CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
-          CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-          PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
-        run: |
-          # Create temporary keychain
-          KEYCHAIN_PATH=$RUNNER_TEMP/app-signing.keychain-db
-          KEYCHAIN_PASSWORD=$(openssl rand -base64 32)
-          
-          security create-keychain -p "$KEYCHAIN_PASSWORD" $KEYCHAIN_PATH
-          security set-keychain-settings -lut 21600 $KEYCHAIN_PATH
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" $KEYCHAIN_PATH
-          
-          # Import certificate
-          CERTIFICATE_PATH=$RUNNER_TEMP/certificate.p12
-          echo -n "$CERTIFICATE_BASE64" | base64 --decode -o $CERTIFICATE_PATH
-          security import $CERTIFICATE_PATH -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k $KEYCHAIN_PATH
-          security list-keychain -d user -s $KEYCHAIN_PATH
-          
-          # Import provisioning profile
-          PROVISIONING_PROFILE_PATH=$RUNNER_TEMP/profile.mobileprovision
-          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-          echo -n "$PROVISIONING_PROFILE_BASE64" | base64 --decode -o $PROVISIONING_PROFILE_PATH
-          cp $PROVISIONING_PROFILE_PATH ~/Library/MobileDevice/Provisioning\ Profiles/
+      - name: Generate project
+        working-directory: ios
+        run: xcodegen generate
 
-      - name: Build archive
-        env:
-          SCHEME: ChiefMunch
-          WORKSPACE: chiefmunch.xcworkspace
+      - name: Compile (simulator, unsigned)
+        working-directory: ios
         run: |
-          cd ios
-          
-          # Determine if using workspace or project
-          if [ -f "$WORKSPACE" ]; then
-            BUILD_CMD="xcodebuild -workspace $WORKSPACE"
-          else
-            BUILD_CMD="xcodebuild -project chiefmunch.xcodeproj"
-          fi
-          
-          $BUILD_CMD \
-            -scheme $SCHEME \
+          set -o pipefail
+          xcodebuild build \
+            -project ChiefMunch.xcodeproj \
+            -scheme ChiefMunch \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            -IDEBuildingContinueBuildingAfterErrors=YES \
+            CODE_SIGNING_ALLOWED=NO \
+            OTHER_SWIFT_FLAGS='$(inherited) -continue-building-after-errors' \
+            2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Compile Release configuration (simulator, unsigned)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project ChiefMunch.xcodeproj \
+            -scheme ChiefMunch \
             -configuration Release \
-            -archivePath $RUNNER_TEMP/ChiefMunch.xcarchive \
-            -destination 'generic/platform=iOS' \
-            -allowProvisioningUpdates \
-            CODE_SIGN_IDENTITY="iPhone Distribution" \
-            CODE_SIGNING_REQUIRED="YES" \
-            CODE_SIGNING_ALLOWED="YES" \
-            archive
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd-release" \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee -a "$RUNNER_TEMP/build.log" | grep -E "error:|\*\* BUILD"
 
-      - name: Export IPA
-        env:
-          EXPORT_METHOD: ${{ github.event.inputs.distribution_method || 'ad-hoc' }}
+      - name: Summarize compiler errors
+        if: failure()
         run: |
-          cd ios
-          
-          # Create ExportOptions.plist based on method
-          cat > $RUNNER_TEMP/ExportOptions.plist <<EOF
+          grep -E "error:" "$RUNNER_TEMP/build.log" | sort -u | head -200 || true
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-log
+          path: ${{ runner.temp }}/build.log
+          retention-days: 7
+
+  smoke:
+    # Launch the app on a simulator and drive onboarding → Settings → paywall.
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Pick simulator
+        id: sim
+        run: |
+          # Use a preinstalled iPhone simulator on the newest iOS runtime.
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import sys, json, re
+          devices = json.load(sys.stdin)["devices"]
+          def version(key):
+              return [int(n) for n in re.findall(r"\d+", key.split("iOS-")[-1])]
+          runtimes = sorted((k for k in devices if ".iOS-" in k), key=version)
+          for key in reversed(runtimes):
+              phones = [d for d in devices[key] if d["name"].startswith("iPhone")]
+              if phones:
+                  print(phones[0]["udid"]); break
+          ')
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl list devices | grep "$UDID"
+
+      - name: UI smoke tests
+        working-directory: ios
+        env:
+          # xcodebuild forwards TEST_RUNNER_* variables to the test runner, prefix stripped.
+          TEST_RUNNER_SMOKE_SCREENSHOT_DIR: ${{ runner.temp }}/screenshots
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project ChiefMunch.xcodeproj \
+            -scheme ChiefMunch \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            -resultBundlePath "$RUNNER_TEMP/smoke.xcresult" \
+            -skip-testing:ChiefMunchUITests/ScreenshotTests \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee "$RUNNER_TEMP/smoke.log" | grep -E "Test Case|error:|failed|passed|\*\* TEST"
+
+      - name: Upload screenshots and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-smoke
+          path: |
+            ${{ runner.temp }}/screenshots
+            ${{ runner.temp }}/smoke.log
+          retention-days: 7
+
+  screenshots:
+    # App Store screenshots at 6.9-inch size (1320×2868), from debug demo data.
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Boot a 6.9-inch iPhone with a clean status bar
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import sys, json, re
+          devices = json.load(sys.stdin)["devices"]
+          def version(key):
+              return [int(n) for n in re.findall(r"\d+", key.split("iOS-")[-1])]
+          runtimes = sorted((k for k in devices if ".iOS-" in k), key=version)
+          for key in reversed(runtimes):
+              phones = [d for d in devices[key] if "Pro Max" in d["name"]]
+              if phones:
+                  print(sorted(phones, key=lambda d: d["name"])[-1]["udid"]); break
+          ')
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl list devices | grep "$UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time "9:41" \
+            --dataNetwork wifi --wifiMode active --wifiBars 3 \
+            --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
+
+      - name: Capture screenshots
+        working-directory: ios
+        env:
+          TEST_RUNNER_SMOKE_SCREENSHOT_DIR: ${{ runner.temp }}/appstore
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project ChiefMunch.xcodeproj \
+            -scheme ChiefMunch \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            -only-testing:ChiefMunchUITests/ScreenshotTests \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee "$RUNNER_TEMP/screenshots.log" | grep -E "Test Case|error:|failed|passed|\*\* TEST"
+          sips -g pixelWidth -g pixelHeight "$RUNNER_TEMP"/appstore/*.png
+
+      - name: Upload App Store screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-appstore-screenshots
+          path: |
+            ${{ runner.temp }}/appstore
+            ${{ runner.temp }}/screenshots.log
+          retention-days: 30
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && inputs.upload_to_testflight
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 60
+    # Required repository secrets:
+    #   APPLE_TEAM_ID               10-character team ID
+    #   ASC_KEY_ID                  App Store Connect API key ID
+    #   ASC_ISSUER_ID               App Store Connect API issuer ID
+    #   ASC_KEY_P8_BASE64           the .p8 key file, base64-encoded
+    #   REVENUECAT_APPLE_API_KEY    RevenueCat public Apple key (appl_...)
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Write App Store Connect key
+        env:
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+        run: echo "$ASC_KEY_P8_BASE64" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
+
+      - name: Archive
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project ChiefMunch.xcodeproj \
+            -scheme ChiefMunch \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/ChiefMunch.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -authenticationKeyID "${{ secrets.ASC_KEY_ID }}" \
+            -authenticationKeyIssuerID "${{ secrets.ASC_ISSUER_ID }}" \
+            DEVELOPMENT_TEAM="${{ secrets.APPLE_TEAM_ID }}" \
+            REVENUECAT_APPLE_API_KEY="${{ secrets.REVENUECAT_APPLE_API_KEY }}" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            2>&1 | tee "$RUNNER_TEMP/archive.log"
+
+      - name: Upload to TestFlight
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
-              <key>method</key>
-              <string>${EXPORT_METHOD}</string>
-              <key>teamID</key>
-              <string>${{ secrets.IOS_TEAM_ID }}</string>
-              <key>uploadSymbols</key>
-              <true/>
-              <key>uploadBitcode</key>
-              <false/>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>${{ secrets.APPLE_TEAM_ID }}</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
           </dict>
           </plist>
           EOF
-          
           xcodebuild -exportArchive \
-            -archivePath $RUNNER_TEMP/ChiefMunch.xcarchive \
-            -exportPath $RUNNER_TEMP/export \
-            -exportOptionsPlist $RUNNER_TEMP/ExportOptions.plist
+            -archivePath "$RUNNER_TEMP/ChiefMunch.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -authenticationKeyID "${{ secrets.ASC_KEY_ID }}" \
+            -authenticationKeyIssuerID "${{ secrets.ASC_ISSUER_ID }}"
 
-      - name: Upload IPA artifact
+      - name: Upload logs
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ChiefMunch-iOS-${{ github.event.inputs.distribution_method || 'ad-hoc' }}
-          path: ${{ runner.temp }}/export/*.ipa
-          retention-days: 30
-
-      - name: Upload dSYM artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ChiefMunch-dSYMs
-          path: ${{ runner.temp }}/export/*.dSYM.zip
-          retention-days: 30
+          name: ios-release-logs
+          path: ${{ runner.temp }}/archive.log
+          retention-days: 7

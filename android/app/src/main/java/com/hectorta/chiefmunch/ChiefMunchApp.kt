@@ -42,11 +42,18 @@ class ChiefMunchApp : Application() {
 
     private fun initRevenueCat() {
         val key = BuildConfig.REVENUECAT_GOOGLE_KEY
-        if (key.isBlank()) return
+        if (key.isBlank()) {
+            // No key supplied at build time (see android/local.properties).
+            // Release: free tier + BYOK only. Debug: a local test store.
+            container.billing.refresh()
+            return
+        }
         if (BuildConfig.DEBUG) Purchases.logLevel = LogLevel.DEBUG
         Purchases.configure(
             PurchasesConfiguration.Builder(this, key).build()
         )
+        // Live entitlement updates + first load of plans for the paywall.
+        container.billing.attachToRevenueCat()
     }
 
     private suspend fun rearmNotifications() {

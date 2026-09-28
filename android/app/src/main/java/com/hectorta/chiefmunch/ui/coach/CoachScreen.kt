@@ -50,10 +50,20 @@ fun CoachScreen(container: AppContainer) {
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)
     }
 
+    // The nav host ignores the Scaffold padding, so keep the input bar clear of the
+    // bottom tab bar (64.dp above the system nav bar) and, while typing, of the keyboard.
+    @OptIn(ExperimentalLayoutApi::class)
+    val imeVisible = WindowInsets.isImeVisible
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(BgBase)
+            .statusBarsPadding()
+            .then(
+                if (imeVisible) Modifier.imePadding()
+                else Modifier.navigationBarsPadding().padding(bottom = 64.dp)
+            )
     ) {
         // ── Header bar
         Box(

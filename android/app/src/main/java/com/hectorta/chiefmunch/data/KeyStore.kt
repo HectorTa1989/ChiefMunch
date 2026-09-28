@@ -37,6 +37,21 @@ class KeyStore(context: Context) {
         if (!stored.isNullOrBlank()) return stored
         return null
     }
+
+    /**
+     * Every key stored for [provider]. Users may paste several (comma, semicolon
+     * or newline separated) so the app can fall back when one is rate-limited.
+     */
+    fun apiKeys(provider: AIProvider): List<String> =
+        com.hectorta.chiefmunch.services.ai.ApiKeyRotation.split(getKey(provider.apiKeyName))
+
+    /** Index of the key that worked last, so a spent key isn't retried first every time. */
+    fun preferredKeyIndex(provider: AIProvider): Int =
+        prefs.getInt(KEY_INDEX_PREFIX + provider.name, 0)
+
+    fun setPreferredKeyIndex(provider: AIProvider, index: Int) {
+        prefs.edit().putInt(KEY_INDEX_PREFIX + provider.name, index).apply()
+    }
     fun setApiKey(provider: AIProvider, key: String?)    = setKey(provider.apiKeyName, key)
 
     fun resolveBaseUrlAndKey(provider: AIProvider): Pair<String, String?> {
@@ -66,6 +81,7 @@ class KeyStore(context: Context) {
         const val FILE_NAME   = "chiefmunch_keychain"
         const val AI_PREFIX   = "apikey_"
         const val BASE_PREFIX = "baseurl_"
+        const val KEY_INDEX_PREFIX = "keyindex_"
 
         fun openOrRecover(ctx: Context): SharedPreferences = try {
             build(ctx)
