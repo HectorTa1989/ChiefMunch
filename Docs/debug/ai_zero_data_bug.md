@@ -19,7 +19,7 @@
 
 ### ⚠️ Action Required for Proxy Users
 
-The default Gemini API key `AIzaSyDzuFhofsQZjggCvNvy_X1zT7R7yzAC-Fw` hardcoded in the Worker is expired/invalid. To use the proxy without a custom key in the app:
+The default Gemini API key once hardcoded in the Worker is expired/invalid (redacted here; it is still in this file's git history, so revoke it in Google AI Studio if that hasn't been done). To use the proxy without a custom key in the app:
 1. Go to Google AI Studio and create a new API key.
 2. Run this command to update the Worker secret in the `chiefmunch-email-worker` directory:
    `echo YOUR_NEW_KEY | npx wrangler secret put GEMINI_API_KEY`

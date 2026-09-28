@@ -1,0 +1,189 @@
+# Codemagic CI — a macOS build that doesn't depend on GitHub Actions billing.
+#
+# Mirrors .github/workflows/ios-build.yml. Use whichever runner is available;
+# they build the same way, so a green build here means the same thing.
+#
+# Setup (once, in the Codemagic web app):
+#   1. Sign in with GitHub and give it access to HectorTa1989/ChiefMunch.
+#   2. Add the app, choose "codemagic.yaml" as the configuration source.
+#   3. Run the `ios-ci` workflow on the branch you want.
+# A personal account includes 500 free macOS build minutes a month; `ios-ci`
+# takes roughly 15.
+#
+# `ios-testflight` is manual and needs an App Store Connect API key, added in
+# Codemagic under Teams/Personal account → Integrations → Developer Portal, and
+# the variable group `appstore` holding APPLE_TEAM_ID and
+# REVENUECAT_APPLE_API_KEY.
+
+workflows:
+  ios-ci:
+    name: iOS build, unit tests, smoke tests and screenshots
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      xcode: latest
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+        - pattern: launch-readiness
+      cancel_previous_builds: true
+    scripts:
+      - name: Install XcodeGen
+        script: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+
+      - name: Generate the Xcode project
+        script: cd ios && xcodegen generate
+
+      - name: Compile (Debug, simulator, unsigned)
+        script: |
+          set -o pipefail
+          mkdir -p "$CM_BUILD_DIR/artifacts"
+          cd ios
+          xcodebuild build \
+            -project ChiefMunch.xcodeproj \
+            -scheme ChiefMunch \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$CM_BUILD_DIR/dd" \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee "$CM_BUILD_DIR/artifacts/build.log" \
+                 | grep -E "error:|warning: .*(deprecated|will be an error)|\*\* BUILD"
+
+      - name: Compile (Release, simulator, unsigned)
+        script: |
+          set -o pipefail
+          cd ios
+          xcodebuild build \
+            -project ChiefMunch.xcodeproj \
+            -scheme ChiefMunch \
+            -configuration Release \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$CM_BUILD_DIR/dd-release" \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee -a "$CM_BUILD_DIR/artifacts/build.log" | grep -E "error:|\*\* BUILD"
+
+      - name: Pick a simulator
+        script: |
+          # Newest available iPhone runtime, same choice as the GitHub workflow.
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import sys, json, re
+          devices = json.load(sys.stdin)["devices"]
+          def version(key):
+              return [int(n) for n in re.findall(r"\d+", key.split("iOS-")[-1])]
+          for key in reversed(sorted((k for k in devices if ".iOS-" in k), key=version)):
+              phones = [d for d in devices[key] if d["name"].startswith("iPhone")]
+              if phones:
+                  print(phones[0]["udid"]); break
+          ')
+          echo "SIM_UDID=$UDID" >> "$CM_ENV"
+          xcrun simctl list devices | grep "$UDID"
+
+      - name: Unit tests and UI smoke tests
+        script: |
+          set -o pipefail
+          cd ios
+          # SMOKE_SCREENSHOT_DIR reaches the test runner with the prefix stripped.
+          TEST_RUNNER_SMOKE_SCREENSHOT_DIR="$CM_BUILD_DIR/artifacts/smoke" \
+          xcodebuild test \
+            -project ChiefMunch.xcodeproj \
+            -scheme ChiefMunch \
+            -destination "id=$SIM_UDID" \
+            -derivedDataPath "$CM_BUILD_DIR/dd" \
+            -resultBundlePath "$CM_BUILD_DIR/artifacts/smoke.xcresult" \
+            -skip-testing:ChiefMunchUITests/ScreenshotTests \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee "$CM_BUILD_DIR/artifacts/smoke.log" \
+                 | grep -E "Test Case|error:|failed|passed|\*\* TEST"
+
+      - name: App Store screenshots (6.9-inch, clean status bar)
+        script: |
+          set -o pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import sys, json, re
+          devices = json.load(sys.stdin)["devices"]
+          def version(key):
+              return [int(n) for n in re.findall(r"\d+", key.split("iOS-")[-1])]
+          for key in reversed(sorted((k for k in devices if ".iOS-" in k), key=version)):
+              phones = [d for d in devices[key] if "Pro Max" in d["name"]]
+              if phones:
+                  print(sorted(phones, key=lambda d: d["name"])[-1]["udid"]); break
+          ')
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time "9:41" \
+            --dataNetwork wifi --wifiMode active --wifiBars 3 \
+            --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
+          cd ios
+          TEST_RUNNER_SMOKE_SCREENSHOT_DIR="$CM_BUILD_DIR/artifacts/appstore" \
+          xcodebuild test \
+            -project ChiefMunch.xcodeproj \
+            -scheme ChiefMunch \
+            -destination "id=$UDID" \
+            -derivedDataPath "$CM_BUILD_DIR/dd" \
+            -only-testing:ChiefMunchUITests/ScreenshotTests \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee "$CM_BUILD_DIR/artifacts/screenshots.log" \
+                 | grep -E "Test Case|error:|failed|passed|\*\* TEST"
+          sips -g pixelWidth -g pixelHeight "$CM_BUILD_DIR"/artifacts/appstore/*.png
+    artifacts:
+      - artifacts/**/*.png
+      - artifacts/*.log
+      - artifacts/smoke.xcresult
+
+  ios-testflight:
+    name: iOS archive and upload to TestFlight (manual)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: ChiefMunch ASC key
+    environment:
+      xcode: latest
+      groups:
+        # APPLE_TEAM_ID, REVENUECAT_APPLE_API_KEY (the appl_ key — never a test_ one)
+        - appstore
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.hectorta.chiefmunch
+    scripts:
+      - name: Install XcodeGen
+        script: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+
+      - name: Generate the Xcode project
+        script: cd ios && xcodegen generate
+
+      - name: Use the signing profile Codemagic fetched
+        script: xcode-project use-profiles --project ios/ChiefMunch.xcodeproj
+
+      - name: Archive
+        script: |
+          set -o pipefail
+          cd ios
+          xcodebuild archive \
+            -project ChiefMunch.xcodeproj \
+            -scheme ChiefMunch \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$CM_BUILD_DIR/ChiefMunch.xcarchive" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            REVENUECAT_APPLE_API_KEY="$REVENUECAT_APPLE_API_KEY" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            2>&1 | tee "$CM_BUILD_DIR/archive.log" | grep -E "error:|\*\* ARCHIVE"
+
+      - name: Export the .ipa
+        script: |
+          xcode-project prepare-archive \
+            --archive "$CM_BUILD_DIR/ChiefMunch.xcarchive" \
+            --ipa-directory "$CM_BUILD_DIR/export" 2>/dev/null \
+          || xcodebuild -exportArchive \
+               -archivePath "$CM_BUILD_DIR/ChiefMunch.xcarchive" \
+               -exportOptionsPlist "$HOME/export_options.plist" \
+               -exportPath "$CM_BUILD_DIR/export"
+    artifacts:
+      - export/*.ipa
+      - archive.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
