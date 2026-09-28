@@ -61,6 +61,14 @@ android {
 
     buildTypes {
         release {
+            // A RevenueCat Test Store key (test_...) makes the SDK crash on purpose
+            // in a release build, Play internal testing included. Never ship one,
+            // whatever local.properties holds. Mirrors iOS RevenueCatConfig.apiKey.
+            val releaseKey = localProps.getProperty("revenueCatGoogleKey")
+                ?.takeUnless { it.startsWith("test_") } ?: ""
+            buildConfigField("String", "REVENUECAT_GOOGLE_KEY", "\"$releaseKey\"")
+            resValue("string", "revenuecat_google_key", releaseKey)
+
             isMinifyEnabled = true
             isShrinkResources = true
             ndk {

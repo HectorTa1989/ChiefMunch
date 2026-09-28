@@ -246,6 +246,20 @@ class PreferencesStore(private val context: Context) {
     }
 
     /**
+     * Put today's counters at exactly these values. Only for testing the daily
+     * limits on an emulator; the app itself only ever counts up through
+     * [recordAiUsage].
+     */
+    suspend fun setAiUsageToday(scans: Int, coach: Int) {
+        val today = java.time.LocalDate.now().toString()
+        ds.edit { p ->
+            p[Keys.AI_USAGE_DATE] = today
+            p[Keys.AI_SCANS_USED] = scans
+            p[Keys.AI_COACH_USED] = coach
+        }
+    }
+
+    /**
      * Roll the counters over to [today] if needed, add [scans]/[coach], and
      * return the post-increment usage. The whole read-modify-write happens
      * inside a single DataStore transaction so concurrent requests can't

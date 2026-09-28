@@ -71,6 +71,18 @@ open class MainActivity : ComponentActivity() {
                 runBlocking { container.testDataSeeder.restore() }
                 intent.removeExtra("restore_real_data")
             }
+            // Set today's AI usage, so the daily limits can be tried on an emulator
+            // without spending real AI calls to reach them:
+            //   adb shell am start … --ei ai_scans_used 3 --ei ai_coach_used 5
+            val scans = intent?.getIntExtra("ai_scans_used", -1) ?: -1
+            val coach = intent?.getIntExtra("ai_coach_used", -1) ?: -1
+            if (scans >= 0 || coach >= 0) {
+                runBlocking {
+                    container.prefs.setAiUsageToday(scans.coerceAtLeast(0), coach.coerceAtLeast(0))
+                }
+                intent?.removeExtra("ai_scans_used")
+                intent?.removeExtra("ai_coach_used")
+            }
         }
 
         val startOnboarding = runBlocking { !container.prefs.hasCompletedOnboarding.first() }
