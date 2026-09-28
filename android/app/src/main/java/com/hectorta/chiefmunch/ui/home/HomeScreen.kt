@@ -363,9 +363,16 @@ fun HomeScreen(container: AppContainer, nav: NavController) {
                                     contentColor = BgBase
                                 ),
                                 shape = RoundedCornerShape(10.dp),
+                                // "Record Weight" doesn't fit this third-width card and
+                                // truncated to "Recor"; the card is already titled Weight Log.
+                                contentPadding = PaddingValues(horizontal = 6.dp),
                                 modifier = Modifier.fillMaxWidth().height(36.dp)
                             ) {
-                                Text("Record Weight", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold))
+                                Text(
+                                    "Record",
+                                    maxLines = 1,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
+                                )
                             }
                         }
                     }

@@ -350,9 +350,15 @@ private fun CustomPaywall(
             // terms to be stated clearly next to the purchase button.
             Text(
                 text = listOfNotNull(
-                    selected?.let { it.offerTerms ?: "${it.detail}." },
-                    "Renews automatically until cancelled. Cancel anytime in Google Play " +
-                        "subscriptions, at least 24 hours before renewal to avoid the next charge."
+                    // Trial terms carry no full stop of their own, and without one
+                    // this ran into the next sentence: "…/ year Renews automatically".
+                    selected?.let { (it.offerTerms ?: it.detail).trimEnd('.') + "." },
+                    if (selected?.period == PlanPeriod.LIFETIME) {
+                        "A one-off purchase, not a subscription: nothing renews."
+                    } else {
+                        "Renews automatically until cancelled. Cancel anytime in Google Play " +
+                            "subscriptions, at least 24 hours before renewal to avoid the next charge."
+                    }
                 ).joinToString(" "),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

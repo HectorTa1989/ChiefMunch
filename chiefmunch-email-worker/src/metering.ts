@@ -114,7 +114,8 @@ function meterStub(env: MeterEnv, name: string): DurableObjectStub<UsageMeter> {
 
 // ── Entitlement verification ────────────────────────────────────────────
 
-async function fetchPlusFromRevenueCat(secretKey: string, userId: string): Promise<boolean> {
+/** Exported so the entitlement tests can drive it with a stubbed fetch. */
+export async function fetchPlusFromRevenueCat(secretKey: string, userId: string): Promise<boolean> {
   const res = await fetch(
     `https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(userId)}`,
     {

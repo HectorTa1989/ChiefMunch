@@ -210,7 +210,17 @@ private struct CustomPlusPaywall: View {
     }
 
     private var disclosure: String {
-        let terms = selectedProduct.map { $0.offerTerms ?? "\($0.detail)." } ?? ""
+        guard let product = selectedProduct else {
+            return "Payment is charged to your Apple ID."
+        }
+        // Trial terms carry no full stop of their own, and without one this ran
+        // into the next sentence: "…/ year Payment is charged…".
+        var terms = product.offerTerms ?? product.detail
+        if !terms.hasSuffix(".") { terms += "." }
+
+        if product.period == .lifetime {
+            return "\(terms) A one-off purchase, not a subscription: nothing renews. Payment is charged to your Apple ID."
+        }
         return "\(terms) Payment is charged to your Apple ID. Renews automatically unless cancelled at least 24 hours before the end of the current period. Manage or cancel in Settings → ChiefMunch Plus or in your App Store account."
     }
 
