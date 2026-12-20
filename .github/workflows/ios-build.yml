@@ -23,7 +23,7 @@ jobs:
         run: echo "$KEY" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
       - name: Archive
         working-directory: ios
-        run: xcodebuild archive -project ChiefMunch.xcodeproj -scheme ChiefMunch -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/ChiefMunch.xcarchive" -allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" -authenticationKeyID "${{ secrets.ASC_KEY_ID }}" -authenticationKeyIssuerID "${{ secrets.ASC_ISSUER_ID }}" DEVELOPMENT_TEAM="${{ secrets.APPLE_TEAM_ID }}" CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Distribution" PROVISIONING_PROFILE_SPECIFIER= CODE_SIGNING_REQUIRED=YES CURRENT_PROJECT_VERSION="${{ github.run_number }}"
+        run: xcodebuild archive -project ChiefMunch.xcodeproj -scheme ChiefMunch -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/ChiefMunch.xcarchive" -allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" -authenticationKeyID "${{ secrets.ASC_KEY_ID }}" -authenticationKeyIssuerID "${{ secrets.ASC_ISSUER_ID }}" DEVELOPMENT_TEAM="${{ secrets.APPLE_TEAM_ID }}" CODE_SIGN_STYLE=Automatic CODE_SIGNING_REQUIRED=YES CURRENT_PROJECT_VERSION="${{ github.run_number }}"
       - name: Export upload
         run: |
           printf '%s' '<?xml version="1.0"?><plist version="1.0"><dict><key>method</key><string>app-store-connect</string><key>destination</key><string>upload</string><key>teamID</key><string>${{ secrets.APPLE_TEAM_ID }}</string><key>signingStyle</key><string>automatic</string></dict></plist>' > "$RUNNER_TEMP/ExportOptions.plist"
