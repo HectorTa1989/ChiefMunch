@@ -46,7 +46,7 @@ jobs:
         working-directory: ios
         run: |
           set -o pipefail
-            xcodebuild archive -project ChiefMunch.xcodeproj -scheme ChiefMunch -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/ChiefMunch.xcarchive" DEVELOPMENT_TEAM="${{ secrets.APPLE_TEAM_ID }}" CODE_SIGN_STYLE=Automatic CODE_SIGNING_REQUIRED=YES CURRENT_PROJECT_VERSION="${{ github.run_number }}" -allowProvisioningUpdates 2>&1 | tee "$RUNNER_TEMP/archive.log"
+            xcodebuild archive -project ChiefMunch.xcodeproj -scheme ChiefMunch -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/ChiefMunch.xcarchive" CODE_SIGNING_REQUIRED=YES CURRENT_PROJECT_VERSION="${{ github.run_number }}" 2>&1 | tee "$RUNNER_TEMP/archive.log"
       - name: Export and upload to TestFlight
         run: |
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF

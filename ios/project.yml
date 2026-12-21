@@ -53,7 +53,10 @@ targets:
         PRODUCT_NAME: ChiefMunch
         INFOPLIST_FILE: ChiefMunch/Info.plist
         CODE_SIGN_ENTITLEMENTS: ChiefMunch/ChiefMunch.entitlements
-        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: Apple Distribution
+        DEVELOPMENT_TEAM: A7DMW5P55P
+        PROVISIONING_PROFILE_SPECIFIER: ChiefMunch App Store 2026
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # iPhone only: avoids iPad layout review and iPad screenshot requirements.
         TARGETED_DEVICE_FAMILY: "1"
